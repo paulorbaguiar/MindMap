@@ -1,0 +1,60 @@
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { font: 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #222; background: #fafafa; }
+button { font: inherit; cursor: pointer; border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 3px 9px; }
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary { background: #3b6ef5; color: #fff; border-color: #3b6ef5; }
+
+.app { display: flex; height: 100%; }
+.sidebar { width: 210px; border-right: 1px solid #ddd; background: #f2f2f2; overflow: auto; flex-shrink: 0; }
+.side-head { display: flex; justify-content: space-between; align-items: center; padding: 10px; }
+.sidebar ul { list-style: none; margin: 0; padding: 0; }
+.sidebar li { display: flex; align-items: center; padding: 6px 10px; }
+.sidebar li.active { background: #dde6ff; }
+.sidebar li .map-title { flex: 1; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar li .del { border: none; background: none; color: #999; padding: 0 4px; visibility: hidden; }
+.sidebar li:hover .del { visibility: visible; }
+
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.error { background: #fdd; padding: 8px 12px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid #ddd; background: #fff; flex-wrap: wrap; }
+.crumbs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.crumb { border: none; background: none; padding: 2px 4px; color: #555; }
+.crumb.current { font-weight: 600; color: #222; }
+.sep { color: #aaa; }
+.tools { display: flex; align-items: center; gap: 6px; }
+.chkbox { display: flex; align-items: center; gap: 3px; user-select: none; }
+.pill { border-radius: 99px; font-size: 12px; margin-left: 6px; }
+.save { font-size: 12px; color: #2a8a3a; min-width: 70px; text-align: right; }
+.save.unsaved, .save.saving { color: #999; }
+.save.error { color: #d22; font-weight: 600; }
+
+.tagbar { display: flex; align-items: center; gap: 5px; padding: 5px 10px; border-bottom: 1px solid #eee; background: #fff; flex-wrap: wrap; }
+.tagbar .label { color: #888; font-size: 12px; }
+.tag { background: #eef1f7; color: #3b5bb5; border-radius: 99px; padding: 0 7px; border: 1px solid transparent; font-size: 12px; cursor: pointer; }
+.tag.on { background: #3b6ef5; color: #fff; }
+.tag small { opacity: 0.7; }
+
+.canvas { flex: 1; position: relative; }
+
+.mind-node { position: relative; display: flex; align-items: flex-start; gap: 6px; background: #fff; border: 1.5px solid #cfd5e0; border-radius: 8px; padding: 8px 10px; min-height: 38px; }
+.mind-node.root { background: #273150; color: #fff; border-color: #273150; font-weight: 600; }
+.mind-node.selected { border-color: #3b6ef5; box-shadow: 0 0 0 3px rgba(59, 110, 245, 0.3); }
+.mind-node.drop-target { border-color: #2a9a4a; box-shadow: 0 0 0 4px rgba(42, 154, 74, 0.35); }
+.mind-node.done .txt { text-decoration: line-through; opacity: 0.5; }
+.mind-node .body { flex: 1; min-width: 0; word-wrap: break-word; }
+.mind-node .placeholder { color: #aaa; font-style: italic; }
+.mind-node .chk { margin: 2px 0 0; cursor: pointer; }
+.mind-node .toggle { position: absolute; right: -14px; top: 50%; transform: translateY(-50%); font-size: 11px; padding: 0 5px; border-radius: 99px; min-width: 24px; background: #fff; color: #444; z-index: 2; }
+.mind-node .edit { width: 100%; font: inherit; border: none; outline: none; resize: none; padding: 0; background: transparent; color: inherit; overflow: hidden; }
+.mind-node .hdl { opacity: 0; pointer-events: none; }
+
+.modal-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.modal { background: #fff; border-radius: 10px; padding: 16px 18px; width: min(560px, 92vw); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2); }
+.modal h3 { margin: 0 0 6px; }
+.modal .hint { color: #666; margin: 0 0 10px; }
+.modal textarea { width: 100%; height: 260px; font: 14px/1.5 ui-monospace, Menlo, monospace; padding: 8px; border: 1px solid #ccc; border-radius: 6px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.keys td { padding: 3px 10px 3px 0; }
+kbd { background: #f0f0f0; border: 1px solid #ccc; border-radius: 4px; padding: 0 5px; font-size: 12px; }
+.react-flow { color-scheme: light; }
