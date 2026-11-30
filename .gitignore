@@ -4,3 +4,6 @@ dist/
 .env
 # your maps live here and stay on this Mac
 data/
+build/
+data.before-app-*/
+data

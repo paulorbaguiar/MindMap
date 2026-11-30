@@ -3,7 +3,24 @@
 A personal mind-mapping app that runs locally on my Mac Mini, for sorting a
 cluttered mind visually.
 
-## Start it
+## Open it
+
+MindMap is a normal Mac app: open **MindMap** from Applications, Launchpad,
+Spotlight or the Dock. It opens in its own window (no browser) and quitting it
+(⌘Q) stops everything.
+
+To rebuild and reinstall the app after changing the code:
+
+```bash
+~/Documents/MindMap/mac/build-app.sh
+```
+
+That builds the web app, compiles a small native window (`mac/MindMap.swift`,
+a WKWebView), bundles its own copy of Node plus the local server, draws the
+icon, and installs `MindMap.app` in `/Applications`. If something goes wrong
+at launch, look at `~/Library/Logs/MindMap.log`.
+
+## Browser version (for development)
 
 ```bash
 ~/Documents/MindMap/start.sh
@@ -18,9 +35,11 @@ its own.
 
 ## Where my maps are saved
 
-Each map is a JSON file in `data/maps/` inside this folder. Deleted maps are
-moved to `data/trash/`, not destroyed. The `data/` folder is in `.gitignore`,
-so maps stay on this Mac and never go to GitHub. Saving happens automatically
+Each map is a JSON file in `~/Library/Application Support/MindMap/maps/`
+(menu MindMap → Show Saved Maps in Finder). Deleted maps are moved to `trash/`
+next to it, not destroyed. `data/` in this folder is a link to that same
+place, so the app and `start.sh` share the same maps, and it is in
+`.gitignore`, so maps stay on this Mac and never go to GitHub. Saving happens automatically
 a moment after every change.
 
 ## What it does (v1)
