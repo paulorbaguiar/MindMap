@@ -58,3 +58,52 @@ button.primary { background: #3b6ef5; color: #fff; border-color: #3b6ef5; }
 .keys td { padding: 3px 10px 3px 0; }
 kbd { background: #f0f0f0; border: 1px solid #ccc; border-radius: 4px; padding: 0 5px; font-size: 12px; }
 .react-flow { color-scheme: light; }
+
+/* ---- v2 ---- */
+.work { flex: 1; display: flex; min-height: 0; }
+.work .canvas { flex: 1; min-width: 0; }
+
+/* hierarchy: topics (top-level and bubbles with children) are heavier */
+.mind-node.topic { border-width: 2.5px; font-weight: 600; border-color: #9aa5bd; }
+.mind-node.inbox { border-style: dashed; border-color: #d0812b; background: #fff8ef; }
+.mind-node.shape-pill { border-radius: 999px; padding-left: 14px; padding-right: 14px; }
+.mind-node.shape-square { border-radius: 0; }
+.mind-node.shape-dashed { border-style: dashed; }
+.mind-node.status-paused { opacity: 0.5; }
+.mind-node.status-dropped { opacity: 0.3; }
+.mind-node.status-dropped .txt { text-decoration: line-through; }
+.mind-node.link-from { box-shadow: 0 0 0 4px rgba(208, 129, 43, 0.5); }
+.mind-node .badges { position: absolute; top: -9px; right: 8px; display: flex; gap: 3px; font-size: 10px; font-weight: 400; }
+.mind-node .badges > span { background: #fff; border: 1px solid #ccd; border-radius: 99px; padding: 0 5px; color: #555; line-height: 15px; }
+
+.linkbar { background: #fff3e3; border-bottom: 1px solid #f0d2ad; padding: 6px 10px; display: flex; gap: 8px; align-items: center; }
+
+.tagbar .tag { display: inline-flex; align-items: center; gap: 2px; }
+.tagbar .tag > span { cursor: pointer; }
+.tag-x { border: none; background: none; padding: 0 2px; color: inherit; opacity: 0.5; font-size: 12px; }
+.tag-x:hover { opacity: 1; }
+.hide-tags { margin-left: auto; font-size: 12px; color: #666; }
+
+.panel { width: 250px; flex-shrink: 0; border-left: 1px solid #ddd; background: #fff; padding: 10px 12px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.panel-title { font-weight: 600; word-wrap: break-word; margin-bottom: 4px; }
+.row-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #888; margin-top: 8px; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { font-size: 12px; padding: 2px 7px; }
+.seg button.on, .swatches .sw.on { outline: 2px solid #3b6ef5; outline-offset: 1px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.sw { width: 22px; height: 22px; border-radius: 50%; padding: 0; border: 1.5px solid #bbb; }
+.notes { width: 100%; min-height: 90px; font: inherit; border: 1px solid #ccc; border-radius: 6px; padding: 6px; resize: vertical; }
+.muted { color: #888; font-size: 12px; }
+.links { list-style: none; margin: 0; padding: 0; }
+.links li { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.links .go { flex: 1; cursor: pointer; color: #3b5bb5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.links button { border: none; color: #999; padding: 0 4px; }
+
+.capture { width: 100%; font: inherit; padding: 8px; border: 1px solid #ccc; border-radius: 6px; }
+.captured { list-style: none; padding: 0; margin: 8px 0 0; color: #2a8a3a; font-size: 13px; max-height: 160px; overflow: auto; }
+.forgot { list-style: none; padding: 0; margin: 0; max-height: 55vh; overflow: auto; }
+.forgot li { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid #eee; }
+.forgot .f-main { flex: 1; cursor: pointer; display: flex; flex-direction: column; min-width: 0; }
+.forgot small { color: #888; }
+.forgot button { font-size: 12px; padding: 2px 7px; white-space: nowrap; }
+.tools { flex-wrap: wrap; } .tools button, .tools .chkbox { white-space: nowrap; }

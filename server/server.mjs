@@ -80,6 +80,15 @@ async function handleApi(req, res, parts) {
     const doc = JSON.parse(await readBody(req));
     if (doc.id !== id || !doc.rootId || !doc.nodes?.[doc.rootId])
       return send(res, 400, { error: "invalid map" });
+    // First save in a newer format: keep a copy of the old file in data/backups.
+    try {
+      const old = JSON.parse(await fs.readFile(file, "utf8"));
+      if ((old.version ?? 1) < (doc.version ?? 1)) {
+        const dir = path.join(DATA_DIR, "backups");
+        await fs.mkdir(dir, { recursive: true });
+        await fs.copyFile(file, path.join(dir, `${id}-v${old.version ?? 1}-${Date.now()}.json`));
+      }
+    } catch {}
     doc.updatedAt = new Date().toISOString();
     const tmp = `${file}.${process.pid}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(doc, null, 2));

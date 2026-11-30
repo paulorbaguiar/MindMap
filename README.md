@@ -75,3 +75,15 @@ npm run typecheck
 Stack: React + TypeScript (Vite), React Flow for the canvas, and a tiny
 dependency-free Node server (`server/server.mjs`) that only listens on
 127.0.0.1.
+
+## v2 features
+
+- **Side panel** (right): for the selected bubble set a checkbox (off by default), status (active / paused / dropped), color, shape, short notes, and links.
+- **Free links**: press `L` (or "Link to another bubble"), then click another bubble. Dotted orange line; do it again to unlink.
+- **Hierarchy**: solid parent lines; topics (top-level bubbles and bubbles with children) are bolder.
+- **Status**: paused bubbles fade (`P` toggles), dropped ones fade more and can be hidden ("Hide dropped").
+- **Last touched**: every edit/move updates it; bubbles untouched for 2+ weeks show a day count.
+- **What did I forget?**: lists branches untouched for N weeks, with "Still on my mind", Pause and Drop.
+- **Inbox**: every map has an Inbox bubble. `I` opens quick capture; sort later by dragging items onto other bubbles.
+- **Tags**: "Hide tags on bubbles" hides them from bubble text; the × on a tag in the filter bar removes it from every bubble.
+- Maps from v1 are migrated on load; the first save keeps a copy of the old file in `backups/`.

@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
-import { NODE_W, splitTags } from "./model";
+import { COLORS, NODE_W, splitTags, stripTags, type Shape, type Status } from "./model";
 
 export type MindNodeData = {
   text: string;
@@ -9,6 +9,15 @@ export type MindNodeData = {
   hiddenCount: number;
   hasKids: boolean;
   isRoot: boolean;
+  checkbox: boolean;
+  color?: string;
+  shape: Shape;
+  status: Status;
+  notes: string;
+  isTopic: boolean;
+  isInbox: boolean;
+  ageDays: number;
+  linkCount: number;
 };
 export type MindFlowNode = Node<MindNodeData, "mind">;
 
@@ -17,6 +26,8 @@ export type UIState = {
   editingId: string | null;
   dropTargetId: string | null;
   activeTags: string[];
+  hideTags: boolean;
+  linkFrom: string | null;
   select: (id: string) => void;
   takePendingKeys: () => string;
   startEdit: (id: string) => void;
@@ -96,15 +107,38 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
     selected && "selected",
     data.done && "done",
     data.isRoot && "root",
+    data.isTopic && "topic",
+    data.isInbox && "inbox",
+    "shape-" + data.shape,
+    "status-" + data.status,
+    ui.linkFrom === id && "link-from",
     ui.dropTargetId === id && "drop-target",
   ]
     .filter(Boolean)
     .join(" ");
 
   return (
-    <div className={cls} style={{ width: NODE_W }}>
+    <div
+      className={cls}
+      style={{
+        width: NODE_W,
+        ...(data.color && COLORS[data.color] && !data.isRoot
+          ? { background: COLORS[data.color].bg, borderColor: COLORS[data.color].border }
+          : {}),
+      }}
+      title={data.notes || undefined}
+    >
       <Handle type="target" position={Position.Left} className="hdl" />
-      {!data.isRoot && (
+      <Handle type="target" position={Position.Top} id="lt" className="hdl" />
+      {(data.notes || data.ageDays >= 14 || data.status !== "active" || data.linkCount > 0) && !editing && (
+        <span className="badges">
+          {data.status !== "active" && <span>{data.status}</span>}
+          {data.linkCount > 0 && <span title="Linked bubbles">🔗{data.linkCount}</span>}
+          {data.notes && <span title={data.notes}>📝</span>}
+          {data.ageDays >= 14 && <span title="Days since last touched">{data.ageDays}d</span>}
+        </span>
+      )}
+      {data.checkbox && !data.isRoot && (
         <input
           type="checkbox"
           className="nodrag chk"
@@ -120,7 +154,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
         ) : (
           <span className="txt">
             {data.text
-              ? splitTags(data.text).map((p, i) =>
+              ? (ui.hideTags ? [{ text: stripTags(data.text) || data.text }] as { text: string; tag?: string }[] : splitTags(data.text)).map((p, i) =>
                   p.tag ? (
                     <span
                       key={i}
@@ -153,6 +187,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
         </button>
       )}
       <Handle type="source" position={Position.Right} className="hdl" />
+      <Handle type="source" position={Position.Bottom} id="ls" className="hdl" />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { MapDoc } from "./model";
+import { migrate, type MapDoc } from "./model";
 
 export type MapMeta = { id: string; title: string; updatedAt: string | null };
 
@@ -8,7 +8,7 @@ const json = async (r: Response) => {
 };
 
 export const listMaps = (): Promise<MapMeta[]> => fetch("/api/maps").then(json);
-export const loadMap = (id: string): Promise<MapDoc> => fetch(`/api/maps/${id}`).then(json);
+export const loadMap = (id: string): Promise<MapDoc> => fetch(`/api/maps/${id}`).then(json).then(migrate);
 export const saveMap = (doc: MapDoc, keepalive = false) =>
   fetch(`/api/maps/${doc.id}`, {
     method: "PUT",

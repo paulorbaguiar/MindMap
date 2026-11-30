@@ -1,33 +1,156 @@
 // Data model and pure tree operations for a mind map.
 
+export type Status = "active" | "paused" | "dropped";
+export type Shape = "rounded" | "pill" | "square" | "dashed";
+
 export type MNode = {
   id: string;
   text: string;
   parentId: string | null;
   children: string[];
   collapsed?: boolean;
+  /** show a checkbox on this bubble (off by default) */
+  checkbox?: boolean;
   done?: boolean;
+  color?: string; // key of COLORS
+  shape?: Shape;
+  status?: Status;
+  notes?: string;
+  /** ISO time this bubble was last created/edited/moved/touched */
+  touchedAt?: string;
+  kind?: "inbox";
 };
 
+/** A free link between two bubbles, independent of the hierarchy. */
+export type Link = { id: string; a: string; b: string };
+
 export type MapDoc = {
-  version: 1;
+  version: 2;
   id: string;
   rootId: string;
   nodes: Record<string, MNode>;
+  links: Link[];
+  inboxId?: string;
   updatedAt?: string;
 };
+
+export const COLORS: Record<string, { bg: string; border: string }> = {
+  yellow: { bg: "#fff6c9", border: "#e3c84a" },
+  green: { bg: "#ddf5df", border: "#6cbf74" },
+  blue: { bg: "#dde9ff", border: "#6f95e8" },
+  purple: { bg: "#ece0fb", border: "#a07cd8" },
+  pink: { bg: "#fde0ec", border: "#e07aa5" },
+  orange: { bg: "#ffe5cf", border: "#e89a55" },
+  gray: { bg: "#ececec", border: "#a8a8a8" },
+};
+export const SHAPES: Shape[] = ["rounded", "pill", "square", "dashed"];
+export const STATUSES: Status[] = ["active", "paused", "dropped"];
+
+export const nowIso = () => new Date().toISOString();
+export const touch = (doc: MapDoc, id: string) => {
+  if (doc.nodes[id]) doc.nodes[id].touchedAt = nowIso();
+};
+
+/** Bring a map saved by an older version up to the current format. */
+export function migrate(raw: any): MapDoc {
+  const doc = raw as MapDoc;
+  if ((raw.version ?? 1) < 2) {
+    const when = raw.updatedAt || nowIso();
+    for (const n of Object.values(doc.nodes)) {
+      // v1 showed a checkbox on every bubble; keep it only where it was used
+      if (n.done) n.checkbox = true;
+      n.touchedAt ??= when;
+    }
+    doc.version = 2;
+  }
+  doc.links ??= [];
+  doc.links = doc.links.filter((l) => doc.nodes[l.a] && doc.nodes[l.b]);
+  ensureInbox(doc);
+  return doc;
+}
+
+export function ensureInbox(doc: MapDoc): string {
+  if (doc.inboxId && doc.nodes[doc.inboxId]) return doc.inboxId;
+  const id = uid();
+  doc.nodes[id] = {
+    id,
+    text: "Inbox",
+    parentId: doc.rootId,
+    children: [],
+    kind: "inbox",
+    touchedAt: nowIso(),
+  };
+  doc.nodes[doc.rootId].children.unshift(id);
+  doc.inboxId = id;
+  return id;
+}
+
+export function toggleLink(doc: MapDoc, a: string, b: string) {
+  if (a === b) return;
+  const i = doc.links.findIndex((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a));
+  if (i >= 0) doc.links.splice(i, 1);
+  else doc.links.push({ id: uid(), a, b });
+  touch(doc, a);
+  touch(doc, b);
+}
+
+/** Remove `#tag` from every bubble's text. */
+export function dropTag(doc: MapDoc, tag: string) {
+  const re = new RegExp(`\\s*#${tag}(?![\\p{L}\\p{N}_-])`, "giu");
+  for (const n of Object.values(doc.nodes)) {
+    const t = n.text.replace(re, "").trim();
+    if (t !== n.text) n.text = t;
+  }
+}
+
+export const stripTags = (text: string) => text.replace(TAG_RE, "").replace(/\s{2,}/g, " ").trim();
+
+/** Most recent touch anywhere in the subtree (a topic is alive if any part of it is). */
+export function lastActivity(doc: MapDoc, id: string, memo = new Map<string, number>()): number {
+  const hit = memo.get(id);
+  if (hit !== undefined) return hit;
+  const n = doc.nodes[id];
+  let t = n.touchedAt ? Date.parse(n.touchedAt) : 0;
+  for (const c of n.children) t = Math.max(t, lastActivity(doc, c, memo));
+  memo.set(id, t);
+  return t;
+}
+
+/**
+ * Bubbles nobody has touched for `days` (counting their whole subtree),
+ * skipping dropped/done ones. Only the highest forgotten bubble of a branch is listed.
+ */
+export function forgotten(doc: MapDoc, days: number): { id: string; last: number }[] {
+  const cutoff = Date.now() - days * 86400000;
+  const memo = new Map<string, number>();
+  const out: { id: string; last: number }[] = [];
+  const walk = (id: string) => {
+    for (const c of doc.nodes[id].children) {
+      const n = doc.nodes[c];
+      if (n.status === "dropped" || n.done) continue;
+      const last = lastActivity(doc, c, memo);
+      if (last < cutoff && n.kind !== "inbox") out.push({ id: c, last });
+      else walk(c);
+    }
+  };
+  walk(doc.rootId);
+  return out.sort((x, y) => x.last - y.last);
+}
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
 
 export function newMap(title = "New map"): MapDoc {
   const rootId = uid();
-  return {
-    version: 1,
+  const doc = {
+    version: 2,
     id: uid(),
     rootId,
-    nodes: { [rootId]: { id: rootId, text: title, parentId: null, children: [] } },
-  };
+    nodes: { [rootId]: { id: rootId, text: title, parentId: null, children: [], touchedAt: nowIso() } },
+    links: [],
+  } as MapDoc;
+  ensureInbox(doc);
+  return doc;
 }
 
 const TAG_RE = /#([\p{L}\p{N}_-]+)/gu;
@@ -52,7 +175,8 @@ export const clone = (doc: MapDoc): MapDoc => structuredClone(doc);
 export function addChild(doc: MapDoc, parentId: string, text = "", index?: number): string {
   const id = uid();
   const parent = doc.nodes[parentId];
-  doc.nodes[id] = { id, text, parentId, children: [] };
+  doc.nodes[id] = { id, text, parentId, children: [], touchedAt: nowIso() };
+  touch(doc, parentId);
   if (index === undefined) parent.children.push(id);
   else parent.children.splice(index, 0, id);
   parent.collapsed = false;
@@ -77,6 +201,7 @@ export function remove(doc: MapDoc, id: string) {
     stack.push(...doc.nodes[cur].children);
     delete doc.nodes[cur];
   }
+  doc.links = doc.links.filter((l) => doc.nodes[l.a] && doc.nodes[l.b]);
 }
 
 /** True if `id` is `ancestorId` or lies somewhere below it. */
@@ -99,6 +224,7 @@ export function move(doc: MapDoc, id: string, newParentId: string, index?: numbe
   else np.children.splice(index, 0, id);
   np.collapsed = false;
   n.parentId = newParentId;
+  touch(doc, id);
   return true;
 }
 
