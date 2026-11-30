@@ -107,3 +107,16 @@ kbd { background: #f0f0f0; border: 1px solid #ccc; border-radius: 4px; padding: 
 .forgot small { color: #888; }
 .forgot button { font-size: 12px; padding: 2px 7px; white-space: nowrap; }
 .tools { flex-wrap: wrap; } .tools button, .tools .chkbox { white-space: nowrap; }
+
+/* ---- v0.3 ---- */
+.mind-node.shape-dotted { border-style: dotted; border-width: 2.5px; }
+.mind-node.shape-double { border-style: double; border-width: 4.5px; }
+.mind-node.svg-shape { background: transparent !important; border-width: 0 !important; box-shadow: none !important; padding: 12px 15px; }
+.mind-node.svg-shape .body, .mind-node.svg-shape .chk { position: relative; }
+.mind-node .outline { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 0; }
+.mind-node .link-dot { position: absolute; left: 50%; bottom: -7px; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 50%; background: #d0812b; border: 2px solid #fff; box-shadow: 0 0 0 1px #d0812b; cursor: crosshair; opacity: 0; transition: opacity 0.1s; z-index: 3; }
+.mind-node:hover .link-dot, .mind-node.selected .link-dot { opacity: 1; }
+.mind-node .link-dot:hover { transform: scale(1.25); }
+.link-drag { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+.link-drag line { stroke: #d0812b; stroke-width: 2.5; stroke-dasharray: 4 5; }
+.react-flow__edge-textwrapper { cursor: pointer; }

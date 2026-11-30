@@ -87,3 +87,12 @@ dependency-free Node server (`server/server.mjs`) that only listens on
 - **Inbox**: every map has an Inbox bubble. `I` opens quick capture; sort later by dragging items onto other bubbles.
 - **Tags**: "Hide tags on bubbles" hides them from bubble text; the × on a tag in the filter bar removes it from every bubble.
 - Maps from v1 are migrated on load; the first save keeps a copy of the old file in `backups/`.
+
+## v0.3 (making and linking bubbles)
+
+- **+ Add bubble** in the toolbar adds a bubble under the selected one. **Right-click a bubble** to add a connected child. **Double-click or right-click empty space** to add a bubble right there.
+- **Free placement**: drag a bubble to empty space and it stays where you drop it (bubbles under it come along). Positions are saved. **Tidy up** puts everything back in the automatic layout.
+- **Drag onto another bubble** still moves it under that bubble (green highlight shows the target).
+- **Linking**: hover a bubble and drag the small orange dot under it onto another bubble. Click the × on a dotted line (or in the side panel) to unlink.
+- **Shapes**: rounded, pill, square, dashed, dotted, double, wavy, spiky, cloud.
+- Map format is now version 3 (only optional fields added); the server keeps a copy of the old file in backups/ on first save.

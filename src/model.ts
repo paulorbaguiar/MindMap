@@ -1,7 +1,16 @@
 // Data model and pure tree operations for a mind map.
 
 export type Status = "active" | "paused" | "dropped";
-export type Shape = "rounded" | "pill" | "square" | "dashed";
+export type Shape =
+  | "rounded"
+  | "pill"
+  | "square"
+  | "dashed"
+  | "dotted"
+  | "double"
+  | "wavy"
+  | "spiky"
+  | "cloud";
 
 export type MNode = {
   id: string;
@@ -19,13 +28,16 @@ export type MNode = {
   /** ISO time this bubble was last created/edited/moved/touched */
   touchedAt?: string;
   kind?: "inbox";
+  /** where the user dropped this bubble (map coordinates); unset = automatic layout */
+  x?: number;
+  y?: number;
 };
 
 /** A free link between two bubbles, independent of the hierarchy. */
 export type Link = { id: string; a: string; b: string };
 
 export type MapDoc = {
-  version: 2;
+  version: 3;
   id: string;
   rootId: string;
   nodes: Record<string, MNode>;
@@ -43,7 +55,9 @@ export const COLORS: Record<string, { bg: string; border: string }> = {
   orange: { bg: "#ffe5cf", border: "#e89a55" },
   gray: { bg: "#ececec", border: "#a8a8a8" },
 };
-export const SHAPES: Shape[] = ["rounded", "pill", "square", "dashed"];
+export const SHAPES: Shape[] = ["rounded", "pill", "square", "dashed", "dotted", "double", "wavy", "spiky", "cloud"];
+/** shapes drawn as an SVG outline instead of a CSS border */
+export const SVG_SHAPES: Shape[] = ["wavy", "spiky", "cloud"];
 export const STATUSES: Status[] = ["active", "paused", "dropped"];
 
 export const nowIso = () => new Date().toISOString();
@@ -61,8 +75,10 @@ export function migrate(raw: any): MapDoc {
       if (n.done) n.checkbox = true;
       n.touchedAt ??= when;
     }
-    doc.version = 2;
+    (doc as any).version = 2;
   }
+  // v3 only adds optional fields (x, y, more shapes): nothing to convert
+  (doc as any).version = 3;
   doc.links ??= [];
   doc.links = doc.links.filter((l) => doc.nodes[l.a] && doc.nodes[l.b]);
   ensureInbox(doc);
@@ -143,7 +159,7 @@ export const uid = () =>
 export function newMap(title = "New map"): MapDoc {
   const rootId = uid();
   const doc = {
-    version: 2,
+    version: 3,
     id: uid(),
     rootId,
     nodes: { [rootId]: { id: rootId, text: title, parentId: null, children: [], touchedAt: nowIso() } },
@@ -224,6 +240,7 @@ export function move(doc: MapDoc, id: string, newParentId: string, index?: numbe
   else np.children.splice(index, 0, id);
   np.collapsed = false;
   n.parentId = newParentId;
+  clearPositions(doc, id); // let it settle next to its new parent
   touch(doc, id);
   return true;
 }
@@ -300,4 +317,57 @@ export function layout(
   };
   place(rootId, 0);
   return pos;
+}
+
+/** Forget dropped positions of a bubble and everything under it (back to auto layout). */
+export function clearPositions(doc: MapDoc, id: string) {
+  const stack = [id];
+  while (stack.length) {
+    const n = doc.nodes[stack.pop()!];
+    delete n.x;
+    delete n.y;
+    stack.push(...n.children);
+  }
+}
+
+/** Shift the saved positions of every descendant of `id` that has one. */
+export function shiftDescendants(doc: MapDoc, id: string, dx: number, dy: number) {
+  const stack = [...doc.nodes[id].children];
+  while (stack.length) {
+    const n = doc.nodes[stack.pop()!];
+    if (n.x != null && n.y != null) {
+      n.x += dx;
+      n.y += dy;
+    }
+    stack.push(...n.children);
+  }
+}
+
+/**
+ * Final positions: a bubble the user dropped somewhere stays there; any other
+ * bubble keeps its automatic place relative to its parent, so it follows the
+ * parent wherever the parent was moved.
+ */
+export function place(
+  doc: MapDoc,
+  rootId: string,
+  visible: (id: string) => boolean,
+): Map<string, { x: number; y: number; depth: number }> {
+  const tidy = layout(doc, rootId, visible);
+  const out = new Map<string, { x: number; y: number; depth: number }>();
+  const walk = (id: string, pf?: { x: number; y: number }, pt?: { x: number; y: number }) => {
+    const t = tidy.get(id);
+    if (!t) return;
+    const n = doc.nodes[id];
+    const p =
+      n.x != null && n.y != null
+        ? { x: n.x, y: n.y }
+        : pf && pt
+          ? { x: pf.x + t.x - pt.x, y: pf.y + t.y - pt.y }
+          : { x: t.x, y: t.y };
+    out.set(id, { ...p, depth: t.depth });
+    for (const c of n.children) walk(c, p, t);
+  };
+  walk(rootId);
+  return out;
 }

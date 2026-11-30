@@ -28,7 +28,9 @@ import {
   touch,
   estHeight,
   isWithin,
-  layout,
+  place,
+  clearPositions,
+  shiftDescendants,
   move,
   newMap,
   NODE_W,
@@ -44,6 +46,17 @@ const nodeTypes = { mind: MindNode };
 const LAST_KEY = "mindmap:lastMap";
 const HIDE_TAGS_KEY = "mindmap:hideTags";
 const DAY = 86400000;
+
+type Pt = { x: number; y: number };
+/** Which sides of two bubbles a connecting line should leave from / arrive at. */
+function sides(a: Pt, ah: number, b: Pt, bh: number): [string, string] {
+  const dx = b.x - a.x;
+  const dy = b.y + bh / 2 - (a.y + ah / 2);
+  const hGap = Math.abs(dx) - NODE_W; // empty space between them side by side
+  const vGap = Math.abs(dy) - (ah + bh) / 2; // and stacked
+  if (hGap >= 40 || hGap > vGap) return dx > 0 ? ["s-r", "t-l"] : ["s-l", "t-r"];
+  return dy > 0 ? ["s-b", "t-t"] : ["s-t", "t-b"];
+}
 
 // ---------------------------------------------------------------- App shell
 
@@ -176,6 +189,8 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     } catch {}
   };
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
+  /** a link line being dragged out of a bubble's link handle (canvas coordinates) */
+  const [linkDrag, setLinkDrag] = useState<{ id: string; from: Pt; to: Pt } | null>(null);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [dumpOpen, setDumpOpen] = useState(false);
@@ -293,7 +308,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     [doc, viewRoot, hideDone, hideDropped, matchSet],
   );
 
-  const positions = useMemo(() => layout(doc, viewRoot, visible), [doc, viewRoot, visible]);
+  const positions = useMemo(() => place(doc, viewRoot, visible), [doc, viewRoot, visible]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<MindFlowNode>([]);
   const [syncTick, setSyncTick] = useState(0);
@@ -337,13 +352,17 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
 
   const edges: Edge[] = useMemo(() => {
     const out: Edge[] = [];
+    const hOf = (id: string) => estHeight(doc.nodes[id].text);
     for (const id of positions.keys()) {
       const pid = doc.nodes[id].parentId;
-      if (id !== viewRoot && pid && positions.has(pid))
+      if (id !== viewRoot && pid && positions.has(pid)) {
+        const [sh, th] = sides(positions.get(pid)!, hOf(pid), positions.get(id)!, hOf(id));
         out.push({
           id: `${pid}-${id}`,
           source: pid,
+          sourceHandle: sh,
           target: id,
+          targetHandle: th,
           type: "default",
           selectable: false,
           style: {
@@ -352,20 +371,27 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
             opacity: doc.nodes[id].status === "paused" ? 0.45 : doc.nodes[id].status === "dropped" ? 0.25 : 1,
           },
         });
+      }
     }
     // free links: dotted, drawn only when both ends are on screen
     for (const l of doc.links) {
       if (!positions.has(l.a) || !positions.has(l.b)) continue;
-      const [top, bottom] = positions.get(l.a)!.y <= positions.get(l.b)!.y ? [l.a, l.b] : [l.b, l.a];
+      const [sh, th] = sides(positions.get(l.a)!, hOf(l.a), positions.get(l.b)!, hOf(l.b));
       out.push({
         id: "link-" + l.id,
-        source: top,
-        sourceHandle: "ls",
-        target: bottom,
-        targetHandle: "lt",
+        source: l.a,
+        sourceHandle: sh,
+        target: l.b,
+        targetHandle: th,
         type: "default",
         selectable: false,
-        style: { stroke: "#d0812b", strokeWidth: 2, strokeDasharray: "3 5" },
+        interactionWidth: 14,
+        label: "×",
+        labelStyle: { fill: "#b5651d", fontWeight: 700, fontSize: 15, cursor: "pointer" },
+        labelBgStyle: { fill: "#fff3e3" },
+        labelBgPadding: [4, 1],
+        labelBgBorderRadius: 8,
+        style: { stroke: "#d0812b", strokeWidth: 2, strokeDasharray: "3 5", cursor: "pointer" },
       });
     }
     return out;
@@ -408,6 +434,19 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
   // ---- actions ----------------------------------------------------------
   const createAndEdit = useCallback(
     (fn: (d: MapDoc) => string) => {
+      // a bubble just created and left empty is dropped before making the next one
+      const prev = freshId.current;
+      if (prev && editingRef.current === prev) {
+        const pn = docRef.current.nodes[prev];
+        if (pn && !pn.text && !pn.children.length) {
+          const p = past.current.pop();
+          if (p) {
+            docRef.current = p;
+            setDocState(p);
+          }
+        }
+        freshId.current = null;
+      }
       const id = update(fn);
       freshId.current = id;
       pendingKeys.current = "";
@@ -486,6 +525,14 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       update((d) => void (d.nodes[id].collapsed = !d.nodes[id].collapsed)),
     toggleTag: (t) =>
       setActiveTags((a) => (a.includes(t) ? a.filter((x) => x !== t) : [...a, t])),
+    beginLinkDrag: (id, e) => {
+      const box = wrapRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const dot = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const from = { x: dot.left + dot.width / 2 - box.left, y: dot.top + dot.height / 2 - box.top };
+      setLinkDrag({ id, from, to: { x: e.clientX - box.left, y: e.clientY - box.top } });
+      setSelectedId(id);
+    },
   };
 
   const deleteNode = (id: string) => {
@@ -667,21 +714,31 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     return () => document.removeEventListener("click", onClick);
   }, []);
 
-  // ---- drag to reparent -------------------------------------------------
-  const targetAt = (clientX: number, clientY: number, dragged: string) => {
+  // ---- dragging -------------------------------------------------------
+  // Drop on empty space: the bubble (and what hangs under it) stays where dropped.
+  // Drop onto another bubble: it moves under that bubble.
+  /** bubble under a screen point, ignoring `skip` and everything under it */
+  const targetAt = (clientX: number, clientY: number, skip: string) => {
     const pt = rf.screenToFlowPosition({ x: clientX, y: clientY });
     for (const nd of rf.getNodes()) {
-      if (nd.id === dragged) continue;
+      if (isWithin(docRef.current, nd.id, skip)) continue;
       const w = nd.measured?.width ?? NODE_W;
       const h = nd.measured?.height ?? 40;
       if (pt.x >= nd.position.x && pt.x <= nd.position.x + w && pt.y >= nd.position.y && pt.y <= nd.position.y + h)
-        return isWithin(docRef.current, nd.id, dragged) ? null : nd.id;
+        return nd.id;
     }
     return null;
   };
   const pointer = (e: MouseEvent | TouchEvent) =>
     "touches" in e ? e.changedTouches[0] : e;
 
+  const dragStart = useRef<{ id: string; at: Pt; kids: Map<string, Pt> } | null>(null);
+  const onNodeDragStart: OnNodeDrag<MindFlowNode> = (_e, node) => {
+    const kids = new Map<string, Pt>();
+    for (const nd of rf.getNodes())
+      if (nd.id !== node.id && isWithin(docRef.current, nd.id, node.id)) kids.set(nd.id, { ...nd.position });
+    dragStart.current = { id: node.id, at: { ...node.position }, kids };
+  };
   const onNodeDrag: OnNodeDrag<MindFlowNode> = (e, node) => {
     const p = pointer(e);
     const t = targetAt(p.clientX, p.clientY, node.id);
@@ -689,17 +746,95 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       dropRef.current = t;
       setDropTargetId(t);
     }
+    // carry the bubbles hanging under it along
+    const st = dragStart.current;
+    if (st && st.id === node.id && st.kids.size) {
+      const dx = node.position.x - st.at.x;
+      const dy = node.position.y - st.at.y;
+      setNodes((ns) =>
+        ns.map((nd) => {
+          const k = st.kids.get(nd.id);
+          return k ? { ...nd, position: { x: k.x + dx, y: k.y + dy } } : nd;
+        }),
+      );
+    }
   };
   const onNodeDragStop: OnNodeDrag<MindFlowNode> = (_e, node) => {
     const t = dropRef.current;
+    const st = dragStart.current;
     dropRef.current = null;
+    dragStart.current = null;
     setDropTargetId(null);
-    if (t && docRef.current.nodes[node.id].parentId !== t) {
-      update((d) => move(d, node.id, t));
-      setSelectedId(node.id);
+    if (t) {
+      if (docRef.current.nodes[node.id].parentId !== t) {
+        update((d) => move(d, node.id, t));
+        setSelectedId(node.id);
+        return;
+      }
+    } else if (st && st.id === node.id) {
+      const x = Math.round(node.position.x);
+      const y = Math.round(node.position.y);
+      const dx = x - st.at.x;
+      const dy = y - st.at.y;
+      if (dx || dy) {
+        update((d) => {
+          d.nodes[node.id].x = x;
+          d.nodes[node.id].y = y;
+          shiftDescendants(d, node.id, dx, dy);
+          touch(d, node.id);
+        });
+        setSelectedId(node.id);
+        return;
+      }
     }
-    setSyncTick((x) => x + 1); // snap everything back into the tidy layout
+    setSyncTick((x) => x + 1); // nothing changed: put everything back
   };
+
+  // link line dragged out of a bubble's handle
+  useEffect(() => {
+    if (!linkDrag) return;
+    const move = (e: PointerEvent) => {
+      const box = wrapRef.current!.getBoundingClientRect();
+      setLinkDrag((ld) => ld && { ...ld, to: { x: e.clientX - box.left, y: e.clientY - box.top } });
+      const t = targetAt(e.clientX, e.clientY, "\u0000");
+      const tt = t === linkDrag.id ? null : t;
+      if (tt !== dropRef.current) {
+        dropRef.current = tt;
+        setDropTargetId(tt);
+      }
+    };
+    const up = () => {
+      const from = linkDrag.id;
+      const to = dropRef.current;
+      dropRef.current = null;
+      setDropTargetId(null);
+      setLinkDrag(null);
+      if (to && to !== from) update((d) => toggleLink(d, from, to));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkDrag?.id]);
+
+  /** New bubble under the view root, placed where the user clicked. */
+  const addAt = (clientX: number, clientY: number) => {
+    const pt = rf.screenToFlowPosition({ x: clientX, y: clientY });
+    createAndEdit((d) => {
+      const id = addChild(d, viewRoot);
+      d.nodes[id].x = Math.round(pt.x - NODE_W / 2);
+      d.nodes[id].y = Math.round(pt.y - 19);
+      return id;
+    });
+  };
+  const addBubble = () => {
+    const d = docRef.current;
+    createAndEdit((dd) => addChild(dd, d.nodes[selectedRef.current] ? selectedRef.current : viewRoot));
+  };
+  const hasFreePositions = useMemo(() => [...positions.keys()].some((id) => doc.nodes[id].x != null), [positions, doc]);
 
   // ---- render -----------------------------------------------------------
   const crumbs: { id: string; text: string }[] = [];
@@ -727,6 +862,16 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           )}
         </div>
         <div className="tools">
+          <button className="primary" onClick={addBubble} title="Add a bubble under the selected one (Tab). Right-click a bubble does the same.">
+            + Add bubble
+          </button>
+          <button
+            disabled={!hasFreePositions}
+            onClick={() => update((d) => clearPositions(d, viewRoot))}
+            title="Put every bubble back in the automatic layout (undo with ⌘Z)"
+          >
+            Tidy up
+          </button>
           <button onClick={() => setCaptureOpen(true)} title="Quick capture to Inbox (I)">
             + Inbox (I)
           </button>
@@ -797,7 +942,13 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
         </div>
       )}
       <div className="work">
-      <div className="canvas" ref={wrapRef}>
+      <div
+        className="canvas"
+        ref={wrapRef}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).classList.contains("react-flow__pane")) addAt(e.clientX, e.clientY);
+        }}
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -805,8 +956,26 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           onNodesChange={onNodesChange}
           onNodeClick={(_e, n) => (linkFrom ? finishLink(n.id) : setSelectedId(n.id))}
           onNodeDoubleClick={(_e, n) => ui.startEdit(n.id)}
+          onNodeDragStart={onNodeDragStart}
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
+          nodeDragThreshold={4}
+          onNodeContextMenu={(e, n) => {
+            e.preventDefault();
+            createAndEdit((d) => addChild(d, n.id));
+          }}
+          onPaneContextMenu={(e) => {
+            e.preventDefault();
+            addAt(e.clientX, e.clientY);
+          }}
+          onEdgeClick={(_e, edge) => {
+            if (!edge.id.startsWith("link-")) return;
+            const id = edge.id.slice(5);
+            update((d) => {
+              const l = d.links.find((x) => x.id === id);
+              if (l) toggleLink(d, l.a, l.b);
+            });
+          }}
           nodesConnectable={false}
           elementsSelectable={false}
           deleteKeyCode={null}
@@ -820,6 +989,11 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           <Background gap={24} />
           <Controls showInteractive={false} />
         </ReactFlow>
+        {linkDrag && (
+          <svg className="link-drag">
+            <line x1={linkDrag.from.x} y1={linkDrag.from.y} x2={linkDrag.to.x} y2={linkDrag.to.y} />
+          </svg>
+        )}
       </div>
       {doc.nodes[selectedId] && (
         <Panel
@@ -924,6 +1098,14 @@ function BrainDump({
 
 function Help({ onClose }: { onClose: () => void }) {
   const rows: [string, string][] = [
+    ["+ Add bubble / Tab", "New bubble under the selected one"],
+    ["Right-click a bubble", "New bubble connected to it"],
+    ["Double-click or right-click empty space", "New bubble right there"],
+    ["Drag a bubble to empty space", "It stays where you drop it (what hangs under it comes along)"],
+    ["Drag a bubble onto another", "Move it under that bubble (also how you sort the Inbox)"],
+    ["Drag the small dot under a bubble onto another", "Link / unlink them (dotted line)"],
+    ["Click the × on a dotted line", "Unlink"],
+    ["Tidy up", "Put everything back in the automatic layout"],
     ["Tab", "New child"],
     ["Enter", "New sibling"],
     ["E or F2 / double-click", "Edit text"],
@@ -940,7 +1122,6 @@ function Help({ onClose }: { onClose: () => void }) {
     ["Esc", "Leave focus / clear tag filter"],
     ["B", "Brain dump under the selected node"],
     ["⌘Z / ⇧⌘Z", "Undo / redo"],
-    ["Drag a node onto another", "Move it there (also how you sort the Inbox)"],
     ["Side panel", "Checkbox, color, shape, status, notes, links of the selected bubble"],
     ["Write #tag in text", "Tag it, then filter from the bar"],
   ];
