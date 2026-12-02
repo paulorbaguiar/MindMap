@@ -22,10 +22,17 @@ import {
   dropTag,
   ensureInbox,
   forgotten,
+  LIFECYCLES,
+  lifecycleOf,
+  mapLinks,
+  normalize,
   SHAPES,
-  STATUSES,
+  th,
+  thing,
   toggleLink,
   touch,
+  TYPES,
+  typeInfo,
   estHeight,
   isWithin,
   place,
@@ -37,14 +44,28 @@ import {
   remove,
   reorder,
   tagsOf,
-  type MapDoc,
-  type MNode,
+  type Library,
+  type Thing,
+  type World,
 } from "./model";
 import { MindNode, UICtx, type MindFlowNode, type UIState } from "./MindNode";
 
 const nodeTypes = { mind: MindNode };
 const LAST_KEY = "mindmap:lastMap";
 const HIDE_TAGS_KEY = "mindmap:hideTags";
+const SHOW_ACTIONS_KEY = "mindmap:showActions";
+const readFlag = (key: string) => {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+};
+const writeFlag = (key: string, v: boolean) => {
+  try {
+    localStorage.setItem(key, v ? "1" : "0");
+  } catch {}
+};
 const DAY = 86400000;
 
 type Pt = { x: number; y: number };
@@ -62,12 +83,25 @@ function sides(a: Pt, ah: number, b: Pt, bh: number): [string, string] {
 
 export default function App() {
   const [maps, setMaps] = useState<api.MapMeta[]>([]);
-  const [doc, setDoc] = useState<MapDoc | null>(null);
+  const [world, setWorld] = useState<World | null>(null);
+  const [places, setPlaces] = useState<api.Places>({});
   const [error, setError] = useState<string | null>(null);
+  // The library of things is shared by every map. The open editor keeps this
+  // ref current, and it is what gets saved.
+  const libRef = useRef<Library | null>(null);
+  const getLib = useCallback(() => libRef.current!, []);
+  const onLib = useCallback((lib: Library) => void (libRef.current = lib), []);
+  const refreshPlaces = useCallback(async () => setPlaces(await api.loadPlaces()), []);
 
   const open = useCallback(async (id: string) => {
     try {
-      setDoc(await api.loadMap(id));
+      libRef.current ??= await api.loadLibrary();
+      const map = await api.loadMap(id);
+      const w: World = { map, lib: structuredClone(libRef.current) };
+      normalize(w);
+      libRef.current = w.lib;
+      setPlaces(await api.loadPlaces());
+      setWorld(w);
       localStorage.setItem(LAST_KEY, id);
     } catch (e) {
       setError(String(e));
@@ -75,8 +109,11 @@ export default function App() {
   }, []);
 
   const createMap = useCallback(async (title = "New map") => {
-    const m = newMap(title);
-    await api.saveMap(m);
+    libRef.current ??= await api.loadLibrary();
+    const lib = structuredClone(libRef.current);
+    const m = newMap(lib, title);
+    libRef.current = lib;
+    await api.save(m, lib);
     setMaps(await api.listMaps());
     await open(m.id);
   }, [open]);
@@ -84,6 +121,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
+        libRef.current = await api.loadLibrary();
         const list = await api.listMaps();
         if (!list.length) return createMap("My mind");
         setMaps(list);
@@ -104,7 +142,8 @@ export default function App() {
     await api.deleteMap(m.id);
     const list = await api.listMaps();
     setMaps(list);
-    if (doc?.id === m.id) {
+    refreshPlaces();
+    if (world?.map.id === m.id) {
       if (list.length) await open(list[0].id);
       else await createMap("My mind");
     }
@@ -119,8 +158,8 @@ export default function App() {
         </div>
         <ul>
           {maps.map((m) => (
-            <li key={m.id} className={m.id === doc?.id ? "active" : ""}>
-              <span className="map-title" onClick={() => m.id !== doc?.id && open(m.id)}>
+            <li key={m.id} className={m.id === world?.map.id ? "active" : ""}>
+              <span className="map-title" onClick={() => m.id !== world?.map.id && open(m.id)}>
                 {m.title || "Untitled"}
               </span>
               <button className="del" title="Delete map" onClick={() => del(m)}>
@@ -132,9 +171,18 @@ export default function App() {
       </aside>
       <main className="main">
         {error && <div className="error">{error}</div>}
-        {doc && (
-          <ReactFlowProvider key={doc.id}>
-            <Editor initial={doc} onTitle={onTitle} />
+        {world && (
+          <ReactFlowProvider key={world.map.id}>
+            <Editor
+              initial={world}
+              onTitle={onTitle}
+              getLib={getLib}
+              onLib={onLib}
+              maps={maps}
+              places={places}
+              refreshPlaces={refreshPlaces}
+              openMap={open}
+            />
           </ReactFlowProvider>
         )}
       </main>
@@ -144,21 +192,41 @@ export default function App() {
 
 // ---------------------------------------------------------------- Editor
 
-function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t: string) => void }) {
-  const [doc, setDocState] = useState(initial);
+function Editor({
+  initial,
+  onTitle,
+  getLib,
+  onLib,
+  maps,
+  places,
+  refreshPlaces,
+  openMap,
+}: {
+  initial: World;
+  onTitle: (id: string, t: string) => void;
+  getLib: () => Library;
+  onLib: (lib: Library) => void;
+  maps: api.MapMeta[];
+  places: api.Places;
+  refreshPlaces: () => Promise<void>;
+  openMap: (id: string) => void;
+}) {
+  const [w, setDocState] = useState(initial);
+  const doc = w.map; // the placements on this map (structure); things live in w.lib
   const docRef = useRef(initial);
-  const past = useRef<MapDoc[]>([]);
-  const future = useRef<MapDoc[]>([]);
+  const past = useRef<World[]>([]);
+  const future = useRef<World[]>([]);
   const [, bump] = useState(0); // re-render after undo stack changes
 
-  const [selectedId, setSelectedState] = useState<string>(initial.rootId);
+  const initRoot = initial.map.rootId;
+  const [selectedId, setSelectedState] = useState<string>(initRoot);
   // a brand-new map starts with its title ready to be typed over
-  const isNewMap = initial.nodes[initial.rootId].text === "New map" && initial.nodes[initial.rootId].children.length <= 1;
-  const [editingId, setEditingState] = useState<string | null>(isNewMap ? initial.rootId : null);
+  const isNewMap = thing(initial, initRoot).text === "New map" && initial.map.nodes[initRoot].children.length <= 1;
+  const [editingId, setEditingState] = useState<string | null>(isNewMap ? initRoot : null);
   // Refs mirror these so the key handler never sees a stale value when keys
   // arrive faster than React re-renders.
-  const selectedRef = useRef(initial.rootId);
-  const editingRef = useRef<string | null>(isNewMap ? initial.rootId : null);
+  const selectedRef = useRef(initRoot);
+  const editingRef = useRef<string | null>(isNewMap ? initRoot : null);
   const setSelectedId = useCallback((id: string) => {
     selectedRef.current = id;
     setSelectedState(id);
@@ -174,19 +242,18 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
   const [focusId, setFocusId] = useState<string | null>(null);
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [hideDone, setHideDone] = useState(false);
-  const [hideDropped, setHideDropped] = useState(false);
-  const [hideTags, setHideTagsState] = useState(() => {
-    try {
-      return localStorage.getItem(HIDE_TAGS_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [hideArchived, setHideArchived] = useState(false);
+  const [hideTags, setHideTagsState] = useState(() => readFlag(HIDE_TAGS_KEY));
   const setHideTags = (v: boolean) => {
     setHideTagsState(v);
-    try {
-      localStorage.setItem(HIDE_TAGS_KEY, v ? "1" : "0");
-    } catch {}
+    writeFlag(HIDE_TAGS_KEY, v);
+  };
+  // the optional action layer (checkboxes, done): off unless switched on
+  const [showActions, setShowActionsState] = useState(() => readFlag(SHOW_ACTIONS_KEY));
+  const setShowActions = (v: boolean) => {
+    setShowActionsState(v);
+    writeFlag(SHOW_ACTIONS_KEY, v);
+    if (!v) setHideDone(false);
   };
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
   /** a link line being dragged out of a bubble's link handle (canvas coordinates) */
@@ -201,7 +268,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
   const wrapRef = useRef<HTMLDivElement>(null);
 
   /** Apply a mutation to a copy of the doc. Returns whatever fn returns. */
-  const update = useCallback(<T,>(fn: (d: MapDoc) => T, history = true): T => {
+  const update = useCallback(<T,>(fn: (d: World) => T, history = true): T => {
     const prev = docRef.current;
     const next = clone(prev);
     const result = fn(next);
@@ -241,7 +308,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     saveTimer.current = undefined;
     setSaveState("saving");
     try {
-      await api.saveMap(docRef.current, keepalive);
+      await api.save(docRef.current.map, getLib(), keepalive);
       setSaveState("saved");
     } catch {
       setSaveState("error");
@@ -252,14 +319,15 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       firstRender.current = false;
       return;
     }
+    onLib(w.lib);
     setSaveState("unsaved");
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => flush(), 400);
-    onTitle(doc.id, doc.nodes[doc.rootId].text);
-  }, [doc, flush, onTitle]);
+    onTitle(doc.id, thing(w, doc.rootId).text);
+  }, [w, doc, flush, onTitle, onLib]);
   useEffect(() => {
     const onUnload = () => {
-      if (saveTimer.current !== undefined) api.saveMap(docRef.current, true);
+      if (saveTimer.current !== undefined) api.save(docRef.current.map, getLib(), true);
     };
     window.addEventListener("beforeunload", onUnload);
     return () => {
@@ -273,16 +341,16 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
 
   const allTags = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const n of Object.values(doc.nodes))
-      for (const t of new Set(tagsOf(n.text))) counts.set(t, (counts.get(t) || 0) + 1);
+    for (const id of Object.keys(doc.nodes))
+      for (const t of new Set(tagsOf(thing(w, id).text))) counts.set(t, (counts.get(t) || 0) + 1);
     return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [doc]);
+  }, [w, doc]);
 
   const matchSet = useMemo(() => {
     if (!activeTags.length) return null;
     const s = new Set<string>();
     for (const n of Object.values(doc.nodes)) {
-      if (!tagsOf(n.text).some((t) => activeTags.includes(t))) continue;
+      if (!tagsOf(thing(w, n.id).text).some((t) => activeTags.includes(t))) continue;
       // keep the match, its ancestors (for context) and its descendants
       let cur: string | null = n.id;
       while (cur && !s.has(cur)) {
@@ -297,29 +365,32 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       }
     }
     return s;
-  }, [doc, activeTags]);
+  }, [w, doc, activeTags]);
 
   const visible = useCallback(
     (id: string) =>
       id === viewRoot ||
-      ((!hideDone || !doc.nodes[id].done) &&
-        (!hideDropped || doc.nodes[id].status !== "dropped") &&
+      ((!hideDone || !thing(w, id).done) &&
+        (!hideArchived || lifecycleOf(thing(w, id)) !== "archived") &&
         (!matchSet || matchSet.has(id))),
-    [doc, viewRoot, hideDone, hideDropped, matchSet],
+    [w, viewRoot, hideDone, hideArchived, matchSet],
   );
 
-  const positions = useMemo(() => place(doc, viewRoot, visible), [doc, viewRoot, visible]);
+  const positions = useMemo(() => place(w, viewRoot, visible), [w, viewRoot, visible]);
+  const links = useMemo(() => mapLinks(w), [w]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<MindFlowNode>([]);
   const [syncTick, setSyncTick] = useState(0);
   useEffect(() => {
     const out: MindFlowNode[] = [];
     const linkCounts = new Map<string, number>();
-    for (const l of doc.links)
+    for (const l of links)
       for (const e of [l.a, l.b]) linkCounts.set(e, (linkCounts.get(e) || 0) + 1);
     const now = Date.now();
     for (const [id, p] of positions) {
       const n = doc.nodes[id];
+      const t = thing(w, id);
+      const ti = typeInfo(t.type);
       const hidden = n.children.filter((c) => !positions.has(c));
       out.push({
         id,
@@ -327,32 +398,34 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
         position: { x: p.x, y: p.y },
         draggable: id !== viewRoot,
         data: {
-          text: n.text,
-          done: !!n.done,
+          text: t.text,
+          done: !!t.done,
           collapsed: !!n.collapsed,
           hasKids: n.children.length > 0,
           hiddenCount: n.collapsed
             ? countDescendants(doc, id)
             : hidden.reduce((a, c) => a + 1 + countDescendants(doc, c), 0),
           isRoot: id === viewRoot,
-          checkbox: !!n.checkbox,
-          color: n.color,
-          shape: n.shape ?? "rounded",
-          status: n.status ?? "active",
-          notes: n.notes ?? "",
+          checkbox: showActions && !!t.checkbox,
+          color: t.color,
+          shape: t.shape ?? "rounded",
+          lifecycle: lifecycleOf(t),
+          typeLabel: ti.key === "generic" ? "" : ti.label,
+          notes: [t.leftOff && "Where I left off: " + t.leftOff, t.notes].filter(Boolean).join("\n\n"),
           isTopic: n.children.length > 0 || n.parentId === doc.rootId,
           isInbox: n.kind === "inbox",
-          ageDays: n.touchedAt ? Math.floor((now - Date.parse(n.touchedAt)) / DAY) : 0,
+          ageDays: t.touchedAt ? Math.floor((now - Date.parse(t.touchedAt)) / DAY) : 0,
           linkCount: linkCounts.get(id) || 0,
         },
       });
     }
     setNodes(out);
-  }, [positions, doc, viewRoot, setNodes, syncTick]);
+  }, [positions, w, doc, links, viewRoot, setNodes, syncTick, showActions]);
 
   const edges: Edge[] = useMemo(() => {
     const out: Edge[] = [];
-    const hOf = (id: string) => estHeight(doc.nodes[id].text);
+    const hOf = (id: string) => estHeight(thing(w, id).text);
+    const lc = (id: string) => lifecycleOf(thing(w, id));
     for (const id of positions.keys()) {
       const pid = doc.nodes[id].parentId;
       if (id !== viewRoot && pid && positions.has(pid)) {
@@ -368,13 +441,13 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           style: {
             stroke: "#7d879c",
             strokeWidth: pid === viewRoot ? 3 : doc.nodes[id].children.length ? 2.2 : 1.5,
-            opacity: doc.nodes[id].status === "paused" ? 0.45 : doc.nodes[id].status === "dropped" ? 0.25 : 1,
+            opacity: lc(id) === "paused" ? 0.45 : lc(id) === "archived" ? 0.25 : 1,
           },
         });
       }
     }
     // free links: dotted, drawn only when both ends are on screen
-    for (const l of doc.links) {
+    for (const l of links) {
       if (!positions.has(l.a) || !positions.has(l.b)) continue;
       const [sh, th] = sides(positions.get(l.a)!, hOf(l.a), positions.get(l.b)!, hOf(l.b));
       out.push({
@@ -395,7 +468,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       });
     }
     return out;
-  }, [positions, doc, viewRoot]);
+  }, [positions, w, doc, links, viewRoot]);
 
   // keep selection valid
   useEffect(() => {
@@ -424,7 +497,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     const cx = sx + (NODE_W / 2) * zoom;
     const cy = sy + 20 * zoom;
     if (cx < 0 || cy < 0 || cx > box.width || cy > box.height)
-      rf.setCenter(p.x + NODE_W / 2, p.y + estHeight(doc.nodes[selectedId]?.text ?? "") / 2, {
+      rf.setCenter(p.x + NODE_W / 2, p.y + estHeight(doc.nodes[selectedId] ? thing(w, selectedId).text : "") / 2, {
         zoom,
         duration: 200,
       });
@@ -433,12 +506,12 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
 
   // ---- actions ----------------------------------------------------------
   const createAndEdit = useCallback(
-    (fn: (d: MapDoc) => string) => {
+    (fn: (d: World) => string) => {
       // a bubble just created and left empty is dropped before making the next one
       const prev = freshId.current;
       if (prev && editingRef.current === prev) {
-        const pn = docRef.current.nodes[prev];
-        if (pn && !pn.text && !pn.children.length) {
+        const pn = docRef.current.map.nodes[prev];
+        if (pn && !thing(docRef.current, prev).text && !pn.children.length) {
           const p = past.current.pop();
           if (p) {
             docRef.current = p;
@@ -479,7 +552,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       const fresh = freshId.current === id;
       freshId.current = null;
       setEditingId(null);
-      const n = docRef.current.nodes[id];
+      const n = docRef.current.map.nodes[id];
       if (!n) return;
       if (fresh && !text && !n.children.length) {
         // abandoned new node: drop it and the history entry that created it
@@ -491,9 +564,9 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
         setSelectedId(n.parentId ?? viewRoot);
         return;
       }
-      if (text !== n.text)
+      if (text !== thing(docRef.current, id).text)
         update((d) => {
-          d.nodes[id].text = text;
+          th(d, id).text = text;
           touch(d, id);
         }, !fresh);
       if (then === "child") createAndEdit((d) => addChild(d, id));
@@ -503,8 +576,8 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       setEditingId(null);
       if (freshId.current === id) {
         freshId.current = null;
-        const n = docRef.current.nodes[id];
-        if (n && !n.text && !n.children.length) {
+        const n = docRef.current.map.nodes[id];
+        if (n && !thing(docRef.current, id).text && !n.children.length) {
           const p = past.current.pop();
           if (p) {
             docRef.current = p;
@@ -516,13 +589,13 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     },
     toggleDone: (id) =>
       update((d) => {
-        const nn = d.nodes[id];
+        const nn = th(d, id);
         nn.done = !nn.done;
         if (nn.done) nn.checkbox = true;
         touch(d, id);
       }),
     toggleCollapse: (id) =>
-      update((d) => void (d.nodes[id].collapsed = !d.nodes[id].collapsed)),
+      update((d) => void (d.map.nodes[id].collapsed = !d.map.nodes[id].collapsed)),
     toggleTag: (t) =>
       setActiveTags((a) => (a.includes(t) ? a.filter((x) => x !== t) : [...a, t])),
     beginLinkDrag: (id, e) => {
@@ -535,22 +608,42 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     },
   };
 
+  /** Does this thing also sit on another map? (Then removing it here keeps it.) */
+  const elsewhere = (thingId: string) => (places[thingId] ?? []).some((m) => m !== doc.id);
+
   const deleteNode = (id: string) => {
-    const n = docRef.current.nodes[id];
+    const n = docRef.current.map.nodes[id];
     if (!n.parentId || id === viewRoot) return;
-    const sibs = docRef.current.nodes[n.parentId].children;
+    const sibs = docRef.current.map.nodes[n.parentId].children;
     const i = sibs.indexOf(id);
     const nextSel = sibs[i + 1] ?? sibs[i - 1] ?? n.parentId;
-    update((d) => remove(d, id));
+    update((d) => remove(d, id, elsewhere));
     setSelectedId(nextSel);
   };
 
-  /** Change fields of one bubble and mark it as touched. */
-  const setField = (id: string, patch: Partial<MNode>) =>
+  /** Change fields of the thing behind one bubble and mark it as touched. */
+  const setField = (id: string, patch: Partial<Thing>) =>
     update((d) => {
-      Object.assign(d.nodes[id], patch);
+      const t = th(d, id) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined) delete t[k];
+        else t[k] = v;
+      }
       touch(d, id);
     });
+
+  /** Also show the selected thing on another map. */
+  const showIn = async (mapId: string) => {
+    const tid = docRef.current.map.nodes[selectedRef.current]?.thingId;
+    if (!tid) return;
+    try {
+      await flush(); // the thing must be saved before another map can point at it
+      await api.placeOn(mapId, tid);
+      await refreshPlaces();
+    } catch {
+      setSaveState("error");
+    }
+  };
 
   const startLink = (id: string) => {
     setLinkFrom(id);
@@ -558,24 +651,26 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
   const finishLink = (to: string) => {
     const from = linkFrom;
     setLinkFrom(null);
-    if (from && from !== to && docRef.current.nodes[from]) update((d) => toggleLink(d, from, to));
+    if (from && from !== to && docRef.current.map.nodes[from]) update((d) => toggleLink(d, from, to));
   };
 
   /** Make a bubble visible (clear focus/filters, expand its ancestors) and select it. */
   const reveal = (id: string) => {
-    const d = docRef.current;
+    const dw = docRef.current;
+    const d = dw.map;
     if (!d.nodes[id]) return;
     setFocusId(null);
     setActiveTags([]);
-    if (d.nodes[id].done) setHideDone(false);
+    if (thing(dw, id).done) setHideDone(false);
+    if (lifecycleOf(thing(dw, id)) === "archived") setHideArchived(false);
     let needsExpand = false;
     for (let c = d.nodes[id].parentId; c; c = d.nodes[c].parentId) {
       if (d.nodes[c].collapsed) needsExpand = true;
-      if (d.nodes[c].status === "dropped" || d.nodes[id].status === "dropped") setHideDropped(false);
+      if (lifecycleOf(thing(dw, c)) === "archived") setHideArchived(false);
     }
     if (needsExpand)
       update((dd) => {
-        for (let c = dd.nodes[id].parentId; c; c = dd.nodes[c].parentId) dd.nodes[c].collapsed = false;
+        for (let c = dd.map.nodes[id].parentId; c; c = dd.map.nodes[c].parentId) dd.map.nodes[c].collapsed = false;
       }, false);
     setSelectedId(id);
   };
@@ -614,7 +709,8 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       }
       if (editingId || dumpOpen || captureOpen || tgt.closest("input, textarea, [contenteditable]")) return;
       const mod = e.metaKey || e.ctrlKey;
-      const d = docRef.current;
+      const dw = docRef.current;
+      const d = dw.map;
       const sel = d.nodes[selectedId] ? selectedId : viewRoot;
       const n = d.nodes[sel];
       const k = e.key;
@@ -646,7 +742,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           if (n.children.length) ui.toggleCollapse(sel);
           break;
         case "x":
-          if (sel !== d.rootId) ui.toggleDone(sel);
+          if (showActions && sel !== d.rootId) ui.toggleDone(sel);
           break;
         case "l":
           if (linkFrom) setLinkFrom(null);
@@ -656,7 +752,8 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           setCaptureOpen(true);
           break;
         case "p":
-          if (sel !== d.rootId) setField(sel, { status: n.status === "paused" ? "active" : "paused" });
+          if (sel !== d.rootId)
+            setField(sel, { lifecycle: lifecycleOf(thing(dw, sel)) === "paused" ? undefined : "paused" });
           break;
         case "f":
           if (sel !== viewRoot) setFocusId(sel);
@@ -686,7 +783,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
         case "ArrowUp":
         case "ArrowDown": {
           const dir = k === "ArrowUp" ? -1 : 1;
-          if (e.altKey) update((dd) => reorder(dd, sel, dir));
+          if (e.altKey) update((dd) => reorder(dd.map, sel, dir));
           else {
             const nb = verticalNeighbour(sel, dir);
             if (nb) setSelectedId(nb);
@@ -721,7 +818,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
   const targetAt = (clientX: number, clientY: number, skip: string) => {
     const pt = rf.screenToFlowPosition({ x: clientX, y: clientY });
     for (const nd of rf.getNodes()) {
-      if (isWithin(docRef.current, nd.id, skip)) continue;
+      if (isWithin(docRef.current.map, nd.id, skip)) continue;
       const w = nd.measured?.width ?? NODE_W;
       const h = nd.measured?.height ?? 40;
       if (pt.x >= nd.position.x && pt.x <= nd.position.x + w && pt.y >= nd.position.y && pt.y <= nd.position.y + h)
@@ -736,7 +833,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
   const onNodeDragStart: OnNodeDrag<MindFlowNode> = (_e, node) => {
     const kids = new Map<string, Pt>();
     for (const nd of rf.getNodes())
-      if (nd.id !== node.id && isWithin(docRef.current, nd.id, node.id)) kids.set(nd.id, { ...nd.position });
+      if (nd.id !== node.id && isWithin(docRef.current.map, nd.id, node.id)) kids.set(nd.id, { ...nd.position });
     dragStart.current = { id: node.id, at: { ...node.position }, kids };
   };
   const onNodeDrag: OnNodeDrag<MindFlowNode> = (e, node) => {
@@ -766,7 +863,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     dragStart.current = null;
     setDropTargetId(null);
     if (t) {
-      if (docRef.current.nodes[node.id].parentId !== t) {
+      if (docRef.current.map.nodes[node.id].parentId !== t) {
         update((d) => move(d, node.id, t));
         setSelectedId(node.id);
         return;
@@ -778,9 +875,9 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       const dy = y - st.at.y;
       if (dx || dy) {
         update((d) => {
-          d.nodes[node.id].x = x;
-          d.nodes[node.id].y = y;
-          shiftDescendants(d, node.id, dx, dy);
+          d.map.nodes[node.id].x = x;
+          d.map.nodes[node.id].y = y;
+          shiftDescendants(d.map, node.id, dx, dy);
           touch(d, node.id);
         });
         setSelectedId(node.id);
@@ -825,20 +922,20 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
     const pt = rf.screenToFlowPosition({ x: clientX, y: clientY });
     createAndEdit((d) => {
       const id = addChild(d, viewRoot);
-      d.nodes[id].x = Math.round(pt.x - NODE_W / 2);
-      d.nodes[id].y = Math.round(pt.y - 19);
+      d.map.nodes[id].x = Math.round(pt.x - NODE_W / 2);
+      d.map.nodes[id].y = Math.round(pt.y - 19);
       return id;
     });
   };
   const addBubble = () => {
-    const d = docRef.current;
+    const d = docRef.current.map;
     createAndEdit((dd) => addChild(dd, d.nodes[selectedRef.current] ? selectedRef.current : viewRoot));
   };
   const hasFreePositions = useMemo(() => [...positions.keys()].some((id) => doc.nodes[id].x != null), [positions, doc]);
 
   // ---- render -----------------------------------------------------------
   const crumbs: { id: string; text: string }[] = [];
-  for (let c: string | null = viewRoot; c; c = doc.nodes[c].parentId) crumbs.unshift({ id: c, text: doc.nodes[c].text });
+  for (let c: string | null = viewRoot; c; c = doc.nodes[c].parentId) crumbs.unshift({ id: c, text: thing(w, c).text });
 
   return (
     <UICtx.Provider value={ui}>
@@ -867,7 +964,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           </button>
           <button
             disabled={!hasFreePositions}
-            onClick={() => update((d) => clearPositions(d, viewRoot))}
+            onClick={() => update((d) => clearPositions(d.map, viewRoot))}
             title="Put every bubble back in the automatic layout (undo with ⌘Z)"
           >
             Tidy up
@@ -883,13 +980,19 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           >
             {selectedId !== viewRoot ? "Focus (F)" : "Unfocus"}
           </button>
-          <label className="chkbox">
-            <input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} />
-            Hide done
+          <label className="chkbox" title="Checkboxes and done items. Off: they're hidden everywhere (nothing is lost).">
+            <input type="checkbox" checked={showActions} onChange={(e) => setShowActions(e.target.checked)} />
+            Show actions
           </label>
+          {showActions && (
+            <label className="chkbox">
+              <input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} />
+              Hide done
+            </label>
+          )}
           <label className="chkbox">
-            <input type="checkbox" checked={hideDropped} onChange={(e) => setHideDropped(e.target.checked)} />
-            Hide dropped
+            <input type="checkbox" checked={hideArchived} onChange={(e) => setHideArchived(e.target.checked)} />
+            Hide archived
           </label>
           <button onClick={undo} disabled={!past.current.length} title="Undo (⌘Z)">
             ↶
@@ -937,7 +1040,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       )}
       {linkFrom && doc.nodes[linkFrom] && (
         <div className="linkbar">
-          Click another bubble to link it with <b>{doc.nodes[linkFrom].text || "(empty)"}</b> (clicking an
+          Click another bubble to link it with <b>{thing(w, linkFrom).text || "(empty)"}</b> (clicking an
           already linked bubble unlinks it). <button onClick={() => setLinkFrom(null)}>Cancel (Esc)</button>
         </div>
       )}
@@ -971,10 +1074,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           onEdgeClick={(_e, edge) => {
             if (!edge.id.startsWith("link-")) return;
             const id = edge.id.slice(5);
-            update((d) => {
-              const l = d.links.find((x) => x.id === id);
-              if (l) toggleLink(d, l.a, l.b);
-            });
+            update((d) => void (d.lib.links = d.lib.links.filter((x) => x.id !== id)));
           }}
           nodesConnectable={false}
           elementsSelectable={false}
@@ -998,9 +1098,18 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       {doc.nodes[selectedId] && (
         <Panel
           key={selectedId}
-          doc={doc}
+          w={w}
           id={selectedId}
           isRoot={selectedId === doc.rootId}
+          links={links}
+          showActions={showActions}
+          maps={maps}
+          placedOn={places[doc.nodes[selectedId].thingId] ?? []}
+          onShowIn={showIn}
+          onOpenMap={async (mapId) => {
+            await flush();
+            openMap(mapId);
+          }}
           setField={setField}
           onTouch={() => update((d) => touch(d, selectedId))}
           onLink={() => startLink(selectedId)}
@@ -1011,7 +1120,7 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
       </div>
       {dumpOpen && (
         <BrainDump
-          targetText={doc.nodes[selectedId]?.text || "(empty)"}
+          targetText={(doc.nodes[selectedId] && thing(w, selectedId).text) || "(empty)"}
           onClose={() => setDumpOpen(false)}
           onAdd={(raw) => {
             const target = doc.nodes[selectedId] ? selectedId : viewRoot;
@@ -1028,14 +1137,14 @@ function Editor({ initial, onTitle }: { initial: MapDoc; onTitle: (id: string, t
           onAdd={(text) =>
             update((d) => {
               const inbox = ensureInbox(d);
-              addChild(d, inbox, text);
+              addChild(d, inbox, text, undefined, { lifecycle: "unsorted" });
             })
           }
         />
       )}
       {forgotOpen && (
         <Forgot
-          doc={doc}
+          w={w}
           onClose={() => setForgotOpen(false)}
           onGo={(id) => {
             setForgotOpen(false);
@@ -1114,15 +1223,15 @@ function Help({ onClose }: { onClose: () => void }) {
     ["Arrow keys", "Move around"],
     ["Alt + ↑ / ↓", "Reorder among siblings"],
     ["Space", "Collapse / expand"],
-    ["X", "Done / not done (shows the checkbox)"],
-    ["P", "Pause / resume the bubble"],
+    ["X", "Done / not done (only when “Show actions” is on)"],
+    ["P", "Pause / resume"],
     ["L, then click a bubble", "Link / unlink two bubbles (dotted line)"],
     ["I", "Quick capture into the Inbox"],
     ["F", "Focus on node (F again on the focused node goes up)"],
     ["Esc", "Leave focus / clear tag filter"],
     ["B", "Brain dump under the selected node"],
     ["⌘Z / ⇧⌘Z", "Undo / redo"],
-    ["Side panel", "Checkbox, color, shape, status, notes, links of the selected bubble"],
+    ["Side panel", "Type, where I left off, details, lifecycle, notes, looks, links, other maps"],
     ["Write #tag in text", "Tag it, then filter from the bar"],
   ];
   return (
@@ -1157,75 +1266,178 @@ const ago = (iso?: string) => {
   return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`;
 };
 
+/** A text box that saves when you leave it (or switch bubbles), not on every key. */
+function SavedText({
+  value,
+  onSave,
+  placeholder,
+  multiline,
+  className,
+}: {
+  value: string;
+  onSave: (v: string | undefined) => void;
+  placeholder?: string;
+  multiline?: boolean;
+  className?: string;
+}) {
+  const [val, setVal] = useState(value);
+  const valRef = useRef(val);
+  valRef.current = val;
+  const saved = useRef(value);
+  const save = () => {
+    const v = valRef.current.trim() ? valRef.current : "";
+    if (v === (saved.current ?? "")) return;
+    saved.current = v;
+    onSave(v || undefined);
+  };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => () => saveRef.current(), []);
+  const props = {
+    className,
+    value: val,
+    placeholder,
+    onBlur: save,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setVal(e.target.value),
+    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (e.key === "Escape" || (!multiline && e.key === "Enter")) (e.target as HTMLElement).blur();
+    },
+  };
+  return multiline ? <textarea {...props} /> : <input type="text" {...props} />;
+}
+
 function Panel({
-  doc,
+  w,
   id,
   isRoot,
+  links: allLinks,
+  showActions,
   setField,
   onTouch,
   onLink,
   onUnlink,
   onGo,
+  maps,
+  placedOn,
+  onShowIn,
+  onOpenMap,
 }: {
-  doc: MapDoc;
+  w: World;
   id: string;
   isRoot: boolean;
-  setField: (id: string, patch: Partial<MNode>) => void;
+  links: { a: string; b: string }[];
+  showActions: boolean;
+  setField: (id: string, patch: Partial<Thing>) => void;
   onTouch: () => void;
   onLink: () => void;
   onUnlink: (other: string) => void;
   onGo: (id: string) => void;
+  maps: api.MapMeta[];
+  /** ids of the maps this thing is saved on (from the server; may lag a moment) */
+  placedOn: string[];
+  onShowIn: (mapId: string) => void;
+  onOpenMap: (mapId: string) => void;
 }) {
+  const doc = w.map;
   const n = doc.nodes[id];
-  const [notes, setNotes] = useState(n.notes ?? "");
-  const notesRef = useRef(notes);
-  notesRef.current = notes;
-  // save notes when leaving the box or switching bubbles
-  const saveNotes = useCallback(() => {
-    const v = notesRef.current.trim() ? notesRef.current : "";
-    if (v !== (doc.nodes[id]?.notes ?? "")) setField(id, { notes: v || undefined });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, doc]);
-  const saveRef = useRef(saveNotes);
-  saveRef.current = saveNotes;
-  useEffect(() => () => saveRef.current(), []);
+  const t = thing(w, id);
+  const ti = typeInfo(t.type);
+  const isInbox = n.kind === "inbox";
+  const special = isRoot || isInbox; // map titles and inboxes aren't real things
 
-  const links = doc.links
+  const links = allLinks
     .filter((l) => l.a === id || l.b === id)
     .map((l) => (l.a === id ? l.b : l.a))
     .filter((o) => doc.nodes[o]);
 
+  const otherMaps = maps.filter((m) => m.id !== doc.id);
+  const onMaps = otherMaps.filter((m) => placedOn.includes(m.id));
+  const notOnMaps = otherMaps.filter((m) => !placedOn.includes(m.id));
+
   return (
     <aside className="panel">
-      <div className="panel-title">{n.text || "(empty)"}</div>
-      {!isRoot && (
+      <div className="panel-title">{t.text || "(empty)"}</div>
+      {!special && (
         <>
-          <label className="chkbox">
-            <input
-              type="checkbox"
-              checked={!!n.checkbox}
-              onChange={(e) => setField(id, { checkbox: e.target.checked, done: e.target.checked ? n.done : false })}
-            />
-            Show checkbox
-          </label>
-
-          <div className="row-label">Status</div>
+          <div className="row-label">Type</div>
           <div className="seg">
-            {STATUSES.map((st) => (
+            {TYPES.map((ty) => (
               <button
-                key={st}
-                className={(n.status ?? "active") === st ? "on" : ""}
-                onClick={() => setField(id, { status: st === "active" ? undefined : st })}
+                key={ty.key}
+                className={ti.key === ty.key ? "on" : ""}
+                onClick={() => setField(id, { type: ty.key === "generic" ? undefined : ty.key })}
               >
-                {st}
+                {ty.label}
               </button>
             ))}
           </div>
 
+          <div className="row-label">Where I left off</div>
+          <SavedText
+            multiline
+            className="notes leftoff"
+            value={t.leftOff ?? ""}
+            placeholder="So future you can pick it up again…"
+            onSave={(v) => setField(id, { leftOff: v })}
+          />
+
+          {ti.fields.map((f) => (
+            <label key={f.key} className="field">
+              <span className="row-label">{f.label}</span>
+              <SavedText
+                value={t.fields?.[f.key] ?? ""}
+                onSave={(v) => {
+                  const fields = { ...(t.fields ?? {}) };
+                  if (v) fields[f.key] = v;
+                  else delete fields[f.key];
+                  setField(id, { fields: Object.keys(fields).length ? fields : undefined });
+                }}
+              />
+            </label>
+          ))}
+
+          <div className="row-label">Lifecycle</div>
+          <div className="seg">
+            {LIFECYCLES.map((lc) => (
+              <button
+                key={lc.key}
+                title={lc.hint}
+                className={lifecycleOf(t) === lc.key ? "on" : ""}
+                onClick={() => setField(id, { lifecycle: lc.key === "ongoing" ? undefined : lc.key })}
+              >
+                {lc.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className="row-label">Notes</div>
+      <SavedText
+        multiline
+        className="notes"
+        value={t.notes ?? ""}
+        placeholder="A few lines about this…"
+        onSave={(v) => setField(id, { notes: v })}
+      />
+
+      {!isRoot && (
+        <>
+          {showActions && (
+            <label className="chkbox">
+              <input
+                type="checkbox"
+                checked={!!t.checkbox}
+                onChange={(e) => setField(id, { checkbox: e.target.checked || undefined, done: e.target.checked ? t.done : undefined })}
+              />
+              Show checkbox
+            </label>
+          )}
+
           <div className="row-label">Color</div>
           <div className="swatches">
             <button
-              className={"sw" + (!n.color ? " on" : "")}
+              className={"sw" + (!t.color ? " on" : "")}
               style={{ background: "#fff" }}
               title="none"
               onClick={() => setField(id, { color: undefined })}
@@ -1233,7 +1445,7 @@ function Panel({
             {Object.entries(COLORS).map(([k, c]) => (
               <button
                 key={k}
-                className={"sw" + (n.color === k ? " on" : "")}
+                className={"sw" + (t.color === k ? " on" : "")}
                 style={{ background: c.bg, borderColor: c.border }}
                 title={k}
                 onClick={() => setField(id, { color: k })}
@@ -1246,37 +1458,21 @@ function Panel({
             {SHAPES.map((sh) => (
               <button
                 key={sh}
-                className={(n.shape ?? "rounded") === sh ? "on" : ""}
+                className={(t.shape ?? "rounded") === sh ? "on" : ""}
                 onClick={() => setField(id, { shape: sh === "rounded" ? undefined : sh })}
               >
                 {sh}
               </button>
             ))}
           </div>
-        </>
-      )}
 
-      <div className="row-label">Notes</div>
-      <textarea
-        className="notes"
-        value={notes}
-        placeholder="A few lines about this…"
-        onChange={(e) => setNotes(e.target.value)}
-        onBlur={saveNotes}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
-        }}
-      />
-
-      {!isRoot && (
-        <>
           <div className="row-label">Links</div>
           {links.length === 0 && <div className="muted">No links yet.</div>}
           <ul className="links">
             {links.map((o) => (
               <li key={o}>
                 <span className="go" onClick={() => onGo(o)}>
-                  {doc.nodes[o].text || "(empty)"}
+                  {thing(w, o).text || "(empty)"}
                 </span>
                 <button title="Unlink" onClick={() => onUnlink(o)}>
                   ×
@@ -1288,9 +1484,47 @@ function Panel({
         </>
       )}
 
+      {!special && (
+        <>
+          <div className="row-label">Appears on</div>
+          <ul className="links">
+            <li>
+              <span className="muted">This map</span>
+            </li>
+            {onMaps.map((m) => (
+              <li key={m.id}>
+                <span className="go" title="Open that map" onClick={() => onOpenMap(m.id)}>
+                  {m.title || "Untitled"}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {notOnMaps.length > 0 && (
+            <select
+              className="show-in"
+              value=""
+              onChange={(e) => e.target.value && onShowIn(e.target.value)}
+              title="Put this same thing on another map too. Editing it anywhere changes it everywhere."
+            >
+              <option value="">Also show in…</option>
+              {notOnMaps.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.title || "Untitled"}
+                </option>
+              ))}
+            </select>
+          )}
+          {onMaps.length > 0 && (
+            <div className="muted small">
+              Delete removes it from this map only. It stays on the other maps.
+            </div>
+          )}
+        </>
+      )}
+
       <div className="row-label">Last touched</div>
       <div className="muted">
-        {ago(n.touchedAt)} <button onClick={onTouch}>Still on my mind</button>
+        {ago(t.touchedAt)} <button onClick={onTouch}>Still on my mind</button>
       </div>
     </aside>
   );
@@ -1338,24 +1572,25 @@ function Capture({ onAdd, onClose }: { onAdd: (text: string) => void; onClose: (
 // ---------------------------------------------------------------- what did I forget?
 
 function Forgot({
-  doc,
+  w,
   onClose,
   onGo,
   setField,
   onTouch,
 }: {
-  doc: MapDoc;
+  w: World;
   onClose: () => void;
   onGo: (id: string) => void;
-  setField: (id: string, patch: Partial<MNode>) => void;
+  setField: (id: string, patch: Partial<Thing>) => void;
   onTouch: (id: string) => void;
 }) {
   const [weeks, setWeeks] = useState(3);
-  const list = forgotten(doc, weeks * 7);
+  const doc = w.map;
+  const list = forgotten(w, weeks * 7);
   const path = (id: string) => {
     const out: string[] = [];
     for (let c = doc.nodes[id].parentId; c && c !== doc.rootId; c = doc.nodes[c].parentId)
-      out.unshift(doc.nodes[c].text || "(empty)");
+      out.unshift(thing(w, c).text || "(empty)");
     return out.join(" › ");
   };
   return (
@@ -1371,30 +1606,29 @@ function Forgot({
               </option>
             ))}
           </select>{" "}
-          (counting everything inside them). Dropped and done bubbles are left out.
+          (counting everything inside them). Archived and done bubbles are left out.
         </p>
         {list.length === 0 ? (
           <p className="muted">Nothing forgotten. Nice.</p>
         ) : (
           <ul className="forgot">
             {list.map(({ id, last }) => {
-              const n = doc.nodes[id];
+              const n = thing(w, id);
+              const paused = lifecycleOf(n) === "paused";
               return (
                 <li key={id}>
                   <div className="f-main" onClick={() => onGo(id)}>
                     <b>{n.text || "(empty)"}</b>
                     <small>
                       {path(id) && <>{path(id)} · </>}
-                      {Math.floor((Date.now() - last) / DAY)} days{n.status === "paused" ? " · paused" : ""}
+                      {Math.floor((Date.now() - last) / DAY)} days{paused ? " · paused" : ""}
                     </small>
                   </div>
                   <button title="Mark as touched today" onClick={() => onTouch(id)}>
                     Still on my mind
                   </button>
-                  {n.status !== "paused" && (
-                    <button onClick={() => setField(id, { status: "paused" })}>Pause</button>
-                  )}
-                  <button onClick={() => setField(id, { status: "dropped" })}>Drop</button>
+                  {!paused && <button onClick={() => setField(id, { lifecycle: "paused" })}>Pause</button>}
+                  <button onClick={() => setField(id, { lifecycle: "archived" })}>Archive</button>
                 </li>
               );
             })}

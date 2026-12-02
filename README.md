@@ -35,7 +35,9 @@ its own.
 
 ## Where my maps are saved
 
-Each map is a JSON file in `~/Library/Application Support/MindMap/maps/`
+Everything stays on this Mac. The things themselves (text, type, notes…) live
+in `~/Library/Application Support/MindMap/library.json`, and each map is a JSON
+file in `~/Library/Application Support/MindMap/maps/` that says where things sit
 (menu MindMap → Show Saved Maps in Finder). Deleted maps are moved to `trash/`
 next to it, not destroyed. `data/` in this folder is a link to that same
 place, so the app and `start.sh` share the same maps, and it is in
@@ -96,3 +98,12 @@ dependency-free Node server (`server/server.mjs`) that only listens on
 - **Linking**: hover a bubble and drag the small orange dot under it onto another bubble. Click the × on a dotted line (or in the side panel) to unlink.
 - **Shapes**: rounded, pill, square, dashed, dotted, double, wavy, spiky, cloud.
 - Map format is now version 3 (only optional fields added); the server keeps a copy of the old file in backups/ on first save.
+
+## v0.4 (Phase 1 of Mindspace: bubbles become things)
+
+- **Things vs. placements**: a bubble is now a *thing* stored once in `library.json`, plus its place on a map. The same thing can sit on several maps; editing it anywhere changes it everywhere.
+- **Upgrade is automatic**: on first start the server turns every old bubble into a thing (maps look the same) and keeps a copy of each old map file in `backups/`.
+- **Side panel**: Type (Generic, Book, Game, Series, Idea), **Where I left off**, a few fields per type (Book: author, page; Game: platform, progress; Series: season, episode), and Lifecycle (Unsorted, Ongoing, Paused, Explored, Archived). Nothing changes lifecycle on its own.
+- **Also show in…**: put the selected thing on another map too; "Appears on" lists the maps it's on. Delete removes it from this map only when it's still on another one.
+- **Show actions** (toolbar, off by default): checkboxes and done items only show when it's on. Nothing is lost when it's off.
+- Old statuses carry over: paused stays Paused, dropped becomes Archived ("Hide dropped" is now "Hide archived"). Things captured with `I` start as Unsorted and become Ongoing when dragged out of the Inbox.

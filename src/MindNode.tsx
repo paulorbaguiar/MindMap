@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
-import { COLORS, NODE_W, SVG_SHAPES, splitTags, stripTags, type Shape, type Status } from "./model";
+import { COLORS, NODE_W, SVG_SHAPES, splitTags, stripTags, type Lifecycle, type Shape } from "./model";
 
 export type MindNodeData = {
   text: string;
@@ -12,7 +12,9 @@ export type MindNodeData = {
   checkbox: boolean;
   color?: string;
   shape: Shape;
-  status: Status;
+  lifecycle: Lifecycle;
+  /** "Book", "Game"… (empty for generic things) */
+  typeLabel: string;
   notes: string;
   isTopic: boolean;
   isInbox: boolean;
@@ -169,7 +171,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
     data.isTopic && "topic",
     data.isInbox && "inbox",
     "shape-" + data.shape,
-    "status-" + data.status,
+    "status-" + data.lifecycle,
     ui.linkFrom === id && "link-from",
     ui.dropTargetId === id && "drop-target",
     SVG_SHAPES.includes(data.shape) && !data.isRoot && "svg-shape",
@@ -219,9 +221,10 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
           }}
         />
       )}
-      {(data.notes || data.ageDays >= 14 || data.status !== "active" || data.linkCount > 0) && !editing && (
+      {(data.notes || data.ageDays >= 14 || data.lifecycle !== "ongoing" || data.typeLabel || data.linkCount > 0) && !editing && (
         <span className="badges">
-          {data.status !== "active" && <span>{data.status}</span>}
+          {data.typeLabel && <span className="type-badge">{data.typeLabel}</span>}
+          {data.lifecycle !== "ongoing" && <span>{data.lifecycle}</span>}
           {data.linkCount > 0 && <span title="Linked bubbles">🔗{data.linkCount}</span>}
           {data.notes && <span title={data.notes}>📝</span>}
           {data.ageDays >= 14 && <span title="Days since last touched">{data.ageDays}d</span>}
