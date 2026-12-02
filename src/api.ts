@@ -35,3 +35,5 @@ export const placeOn = (mapId: string, thingId: string): Promise<{ ok: boolean; 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ thingId }),
   }).then(json);
+
+export const saveLibrary = (lib: Library, keepalive = false) => put("/api/library", lib, keepalive);

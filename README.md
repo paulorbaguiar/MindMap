@@ -107,3 +107,13 @@ dependency-free Node server (`server/server.mjs`) that only listens on
 - **Also show in…**: put the selected thing on another map too; "Appears on" lists the maps it's on. Delete removes it from this map only when it's still on another one.
 - **Show actions** (toolbar, off by default): checkboxes and done items only show when it's on. Nothing is lost when it's off.
 - Old statuses carry over: paused stays Paused, dropped becomes Archived ("Hide dropped" is now "Hide archived"). Things captured with `I` start as Unsorted and become Ongoing when dragged out of the Inbox.
+
+## v0.5 (Mindspace phases 2 and 3: Atlas, Capture, Search, Rediscover)
+
+- **Atlas** (⌘1, the start screen): your life areas as cards (My life, Entertainment, Learning, Home, Career to start; rename, reorder, add or remove them). Each holds maps; click one to open it, use ⋯ to move a map to another area, "+ New map here" to make one.
+- **Quick Capture** (⌘N, or I on a map): type and press Enter. It lands in **Unsorted** at the bottom of the left side. Drag it onto a map (or onto a bubble) whenever you like, or click it to edit it or "Put on a map…".
+- The per-map Inbox bubbles are gone: on first start their items moved to Unsorted (items with bubbles under them stayed on the map). A copy of each map from before is in `backups/`.
+- **Search** (⌘K): titles, notes, Where I left off and type fields, across every map and Unsorted. ↑/↓ and Enter opens the thing where it lives.
+- **Rediscover** (⌘2): three gentle suggestions of things you haven't touched for a while, spread across areas, with Open, Still interested, Show less often, Hide from Rediscover and Archive. "Show me others" for a new set. Nothing is ever "overdue".
+- "What did I forget?" and the "N days" badges on bubbles are gone (Rediscover replaces them).
+- **Right-click a bubble** for a menu: create a bubble under it or next to it, or delete it. Right-click empty space: create a bubble there.

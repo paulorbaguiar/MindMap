@@ -20,8 +20,14 @@ import {
   COLORS,
   countDescendants,
   dropTag,
-  ensureInbox,
-  forgotten,
+  areaOfMap,
+  capture,
+  deleteThing,
+  ensureAreas,
+  nodeOfThing,
+  nowIso,
+  pickRediscover,
+  placeThing,
   LIFECYCLES,
   lifecycleOf,
   mapLinks,
@@ -49,6 +55,7 @@ import {
   type World,
 } from "./model";
 import { MindNode, UICtx, type MindFlowNode, type UIState } from "./MindNode";
+import { Atlas, CaptureBox, Rediscover, rediscoverPatch, SearchBox, ThingCard } from "./Views";
 
 const nodeTypes = { mind: MindNode };
 const LAST_KEY = "mindmap:lastMap";
@@ -81,57 +88,134 @@ function sides(a: Pt, ah: number, b: Pt, bh: number): [string, string] {
 
 // ---------------------------------------------------------------- App shell
 
+export type EditorApi = {
+  update: (fn: (w: World) => void) => void;
+  world: () => World;
+  flush: () => Promise<void>;
+  /** select (and reveal) the bubble showing this thing, if it's on this map */
+  selectThing: (thingId: string) => boolean;
+};
+type View = "atlas" | "rediscover" | "map";
+
+/** Set fields on a thing; undefined removes a field. */
+function applyPatch(t: Thing, patch: Partial<Thing>) {
+  const rec = t as Record<string, unknown>;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete rec[k];
+    else rec[k] = v;
+  }
+}
+
 export default function App() {
   const [maps, setMaps] = useState<api.MapMeta[]>([]);
+  const [view, setView] = useState<View>("atlas");
   const [world, setWorld] = useState<World | null>(null);
+  const [action, setAction] = useState<{ select?: string; place?: string }>({});
   const [places, setPlaces] = useState<api.Places>({});
   const [error, setError] = useState<string | null>(null);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [cardId, setCardId] = useState<string | null>(null);
+  const [, setTick] = useState(0);
   // The library of things is shared by every map. The open editor keeps this
-  // ref current, and it is what gets saved.
+  // ref current (and saves it); without an open map the App saves it itself.
   const libRef = useRef<Library | null>(null);
+  const editorApi = useRef<EditorApi | null>(null);
+  const lastMap = useRef<string | null>(null);
   const getLib = useCallback(() => libRef.current!, []);
-  const onLib = useCallback((lib: Library) => void (libRef.current = lib), []);
+  const onLib = useCallback((lib: Library) => {
+    libRef.current = lib;
+    setTick((x) => x + 1);
+  }, []);
   const refreshPlaces = useCallback(async () => setPlaces(await api.loadPlaces()), []);
+  const lib = libRef.current;
 
-  const open = useCallback(async (id: string) => {
+  /** Change the library: through the open map's editor (so ⌘Z works), else directly. */
+  const mutateLib = useCallback((fn: (lib: Library) => void) => {
+    if (editorApi.current) return editorApi.current.update((w) => fn(w.lib));
+    const next = structuredClone(libRef.current!);
+    fn(next);
+    libRef.current = next;
+    setTick((x) => x + 1);
+    api.saveLibrary(next).catch((e) => setError("Saving failed: " + String(e)));
+  }, []);
+
+  /** Ids of the maps a thing sits on (the open map counts as it is right now). */
+  const whereIs = (thingId: string) => {
+    let ids = places[thingId] ?? [];
+    const ed = editorApi.current;
+    if (ed) {
+      const w = ed.world();
+      const here = nodeOfThing(w.map, thingId) !== undefined;
+      ids = ids.filter((m) => m !== w.map.id);
+      if (here) ids = [w.map.id, ...ids];
+    }
+    return ids;
+  };
+
+  const open = useCallback(async (id: string, act: { select?: string; place?: string } = {}) => {
     try {
       libRef.current ??= await api.loadLibrary();
+      if (editorApi.current) await editorApi.current.flush();
+      editorApi.current = null;
       const map = await api.loadMap(id);
       const w: World = { map, lib: structuredClone(libRef.current) };
       normalize(w);
       libRef.current = w.lib;
       setPlaces(await api.loadPlaces());
+      setAction(act);
       setWorld(w);
+      setView("map");
+      lastMap.current = id;
       localStorage.setItem(LAST_KEY, id);
     } catch (e) {
       setError(String(e));
     }
   }, []);
 
-  const createMap = useCallback(async (title = "New map") => {
-    libRef.current ??= await api.loadLibrary();
-    const lib = structuredClone(libRef.current);
-    const m = newMap(lib, title);
-    libRef.current = lib;
-    await api.save(m, lib);
-    setMaps(await api.listMaps());
-    await open(m.id);
-  }, [open]);
+  const goView = useCallback(
+    async (v: "atlas" | "rediscover") => {
+      if (editorApi.current) await editorApi.current.flush();
+      editorApi.current = null;
+      setWorld(null);
+      setView(v);
+      refreshPlaces();
+    },
+    [refreshPlaces],
+  );
+
+  const createMap = useCallback(
+    async (title = "New map", areaId?: string) => {
+      libRef.current ??= await api.loadLibrary();
+      if (editorApi.current) await editorApi.current.flush();
+      const next = structuredClone(libRef.current);
+      const m = newMap(next, title);
+      if (areaId) next.areas?.find((a) => a.id === areaId)?.mapIds.push(m.id);
+      libRef.current = next;
+      await api.save(m, next);
+      setMaps(await api.listMaps());
+      await open(m.id);
+    },
+    [open],
+  );
 
   useEffect(() => {
     (async () => {
       try {
         libRef.current = await api.loadLibrary();
+        libRef.current.unsorted ??= [];
         const list = await api.listMaps();
         if (!list.length) return createMap("My mind");
         setMaps(list);
-        const last = localStorage.getItem(LAST_KEY);
-        await open(list.find((m) => m.id === last)?.id ?? list[0].id);
+        lastMap.current = localStorage.getItem(LAST_KEY);
+        if (!libRef.current.areas) mutateLib((l) => void ensureAreas(l));
+        else setTick((x) => x + 1);
+        refreshPlaces();
       } catch (e) {
         setError("Can't reach the MindMap server. Is it running? " + String(e));
       }
     })();
-  }, [createMap, open]);
+  }, [createMap, mutateLib, refreshPlaces]);
 
   const onTitle = useCallback((id: string, title: string) => {
     setMaps((ms) => ms.map((m) => (m.id === id ? { ...m, title } : m)));
@@ -139,27 +223,77 @@ export default function App() {
 
   const del = async (m: api.MapMeta) => {
     if (!confirm(`Delete "${m.title}"? (It moves to data/trash, so it can be recovered.)`)) return;
+    const wasOpen = world?.map.id === m.id;
+    if (wasOpen) await goView("atlas");
+    mutateLib((l) => l.areas?.forEach((a) => (a.mapIds = a.mapIds.filter((x) => x !== m.id))));
     await api.deleteMap(m.id);
-    const list = await api.listMaps();
-    setMaps(list);
+    setMaps(await api.listMaps());
     refreshPlaces();
-    if (world?.map.id === m.id) {
-      if (list.length) await open(list[0].id);
-      else await createMap("My mind");
-    }
   };
+
+  /** Show a thing: on its map if it sits on one, else on its card. */
+  const openThing = (thingId: string) => {
+    setSearchOpen(false);
+    const where = whereIs(thingId);
+    const ed = editorApi.current;
+    if (ed && where[0] === ed.world().map.id) ed.selectThing(thingId);
+    else if (where.length) open(where[0], { select: thingId });
+    else setCardId(thingId);
+  };
+
+  const doCapture = (text: string) =>
+    mutateLib((l) => {
+      capture(l, text);
+    });
+
+  // app-wide shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "n" && !e.shiftKey) (e.preventDefault(), setCaptureOpen(true));
+      else if (k === "k") (e.preventDefault(), editorApi.current?.flush().then(refreshPlaces), setSearchOpen(true));
+      else if (k === "1") (e.preventDefault(), goView("atlas"));
+      else if (k === "2") (e.preventDefault(), goView("rediscover"));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [goView, refreshPlaces]);
+
+  const areaOf = (thingId: string) => {
+    const m = (places[thingId] ?? [])[0];
+    if (!m) return "unsorted";
+    return (lib && areaOfMap(lib, m)?.id) ?? m;
+  };
+
+  const unsorted = (lib?.unsorted ?? []).map((id) => lib!.things[id]).filter(Boolean);
+  const card = cardId && lib?.things[cardId];
 
   return (
     <div className="app">
       <aside className="sidebar">
+        <nav className="side-nav">
+          <button className={view === "atlas" ? "on" : ""} onClick={() => goView("atlas")} title="⌘1">
+            Atlas <kbd>⌘1</kbd>
+          </button>
+          <button className={view === "rediscover" ? "on" : ""} onClick={() => goView("rediscover")} title="⌘2">
+            Rediscover <kbd>⌘2</kbd>
+          </button>
+          <button onClick={() => (editorApi.current?.flush().then(refreshPlaces), setSearchOpen(true))}>
+            Search <kbd>⌘K</kbd>
+          </button>
+          <button onClick={() => setCaptureOpen(true)}>
+            + Capture <kbd>⌘N</kbd>
+          </button>
+        </nav>
         <div className="side-head">
           <strong>Maps</strong>
           <button onClick={() => createMap()}>+ New</button>
         </div>
         <ul>
           {maps.map((m) => (
-            <li key={m.id} className={m.id === world?.map.id ? "active" : ""}>
-              <span className="map-title" onClick={() => m.id !== world?.map.id && open(m.id)}>
+            <li key={m.id} className={view === "map" && m.id === world?.map.id ? "active" : ""}>
+              <span className="map-title" onClick={() => (view !== "map" || m.id !== world?.map.id) && open(m.id)}>
                 {m.title || "Untitled"}
               </span>
               <button className="del" title="Delete map" onClick={() => del(m)}>
@@ -168,32 +302,130 @@ export default function App() {
             </li>
           ))}
         </ul>
+        <div className="side-head" id="unsorted">
+          <strong>Unsorted {unsorted.length > 0 && <small>{unsorted.length}</small>}</strong>
+        </div>
+        {unsorted.length === 0 ? (
+          <p className="muted small side-hint">Things you capture with ⌘N land here.</p>
+        ) : (
+          <>
+            <ul className="unsorted">
+              {unsorted.map((t) => (
+                <li
+                  key={t.id}
+                  draggable
+                  title={view === "map" ? "Drag onto the map (or onto a bubble) to place it" : "Click to open"}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(THING_MIME, t.id);
+                    e.dataTransfer.effectAllowed = "copyMove";
+                  }}
+                  onClick={() => setCardId(t.id)}
+                >
+                  {t.text || "(empty)"}
+                </li>
+              ))}
+            </ul>
+            {view === "map" && <p className="muted small side-hint">Drag one onto the map to place it.</p>}
+          </>
+        )}
       </aside>
       <main className="main">
         {error && <div className="error">{error}</div>}
-        {world && (
+        {view === "map" && world && (
           <ReactFlowProvider key={world.map.id}>
             <Editor
               initial={world}
+              action={action}
+              apiRef={editorApi}
               onTitle={onTitle}
               getLib={getLib}
               onLib={onLib}
               maps={maps}
               places={places}
               refreshPlaces={refreshPlaces}
-              openMap={open}
+              openMap={(id) => open(id)}
+              onCapture={() => setCaptureOpen(true)}
             />
           </ReactFlowProvider>
         )}
+        {view === "atlas" && lib && (
+          <Atlas
+            areas={lib.areas ?? []}
+            maps={maps}
+            unsortedCount={unsorted.length}
+            onOpenMap={(id) => open(id)}
+            onNewMap={(areaId) => createMap("New map", areaId)}
+            setAreas={(fn) => mutateLib((l) => fn(ensureAreas(l)))}
+            onShowUnsorted={() => document.getElementById("unsorted")?.scrollIntoView({ behavior: "smooth" })}
+          />
+        )}
+        {view === "rediscover" && lib && (
+          <Rediscover
+            lib={lib}
+            maps={maps}
+            whereIs={whereIs}
+            pick={(n, exclude) => pickRediscover(libRef.current!, areaOf, n, exclude)}
+            markShown={(ids) =>
+              mutateLib((l) => {
+                const now = nowIso();
+                for (const id of ids) if (l.things[id]) l.things[id].shownAt = now;
+              })
+            }
+            onAction={(id, a) => {
+              if (a === "open") return openThing(id);
+              const patch = rediscoverPatch(a);
+              if (patch) mutateLib((l) => l.things[id] && applyPatch(l.things[id], patch));
+            }}
+          />
+        )}
       </main>
+      {captureOpen && <CaptureBox onAdd={doCapture} onClose={() => setCaptureOpen(false)} />}
+      {searchOpen && lib && (
+        <SearchBox lib={lib} maps={maps} whereIs={whereIs} onPick={openThing} onClose={() => setSearchOpen(false)} />
+      )}
+      {card && lib && (
+        <ThingCard
+          key={card.id}
+          thing={card}
+          lib={lib}
+          maps={maps}
+          mapIds={whereIs(card.id)}
+          onChange={(patch) =>
+            mutateLib((l) => {
+              const t = l.things[card.id];
+              if (!t) return;
+              applyPatch(t, patch);
+              t.touchedAt = nowIso();
+            })
+          }
+          onOpenOn={(mapId) => {
+            setCardId(null);
+            open(mapId, { select: card.id });
+          }}
+          onPutOn={(mapId) => {
+            setCardId(null);
+            open(mapId, { place: card.id });
+          }}
+          onDelete={() => {
+            setCardId(null);
+            mutateLib((l) => deleteThing(l, card.id));
+          }}
+          onClose={() => setCardId(null)}
+        />
+      )}
     </div>
   );
 }
+
+const THING_MIME = "application/x-mindmap-thing";
 
 // ---------------------------------------------------------------- Editor
 
 function Editor({
   initial,
+  action,
+  apiRef,
+  onCapture,
   onTitle,
   getLib,
   onLib,
@@ -203,6 +435,10 @@ function Editor({
   openMap,
 }: {
   initial: World;
+  /** on opening: select this thing, or place this thing on the map first */
+  action: { select?: string; place?: string };
+  apiRef: React.MutableRefObject<EditorApi | null>;
+  onCapture: () => void;
   onTitle: (id: string, t: string) => void;
   getLib: () => Library;
   onLib: (lib: Library) => void;
@@ -258,8 +494,8 @@ function Editor({
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
   /** a link line being dragged out of a bubble's link handle (canvas coordinates) */
   const [linkDrag, setLinkDrag] = useState<{ id: string; from: Pt; to: Pt } | null>(null);
-  const [forgotOpen, setForgotOpen] = useState(false);
-  const [captureOpen, setCaptureOpen] = useState(false);
+  /** right-click menu: on a bubble (id) or on empty space (at) */
+  const [menu, setMenu] = useState<{ x: number; y: number; id?: string; at?: Pt } | null>(null);
   const [dumpOpen, setDumpOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
@@ -707,7 +943,12 @@ function Editor({
         }
         return;
       }
-      if (editingId || dumpOpen || captureOpen || tgt.closest("input, textarea, [contenteditable]")) return;
+      if (editingId || dumpOpen || document.querySelector(".modal") || tgt.closest("input, textarea, select, [contenteditable]"))
+        return;
+      if (menu) {
+        if (e.key === "Escape") setMenu(null);
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       const dw = docRef.current;
       const d = dw.map;
@@ -749,7 +990,7 @@ function Editor({
           else if (sel !== d.rootId) startLink(sel);
           break;
         case "i":
-          setCaptureOpen(true);
+          onCapture();
           break;
         case "p":
           if (sel !== d.rootId)
@@ -810,6 +1051,54 @@ function Editor({
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);
   }, []);
+
+  // ---- the App shell talks to the open map through this ------------------
+  useEffect(() => {
+    apiRef.current = {
+      update: (fn) => void update(fn),
+      world: () => docRef.current,
+      flush: () => (saveTimer.current !== undefined ? flush() : Promise.resolve()),
+      selectThing: (tid) => {
+        const nid = nodeOfThing(docRef.current.map, tid);
+        if (nid) reveal(nid);
+        return !!nid;
+      },
+    };
+  });
+  useEffect(() => () => void (apiRef.current = null), [apiRef]);
+  useEffect(() => {
+    if (action.place) {
+      const tid = action.place;
+      const have = nodeOfThing(docRef.current.map, tid);
+      const nid = have ?? update((d) => placeThing(d, tid, d.map.rootId));
+      setSelectedId(nid);
+    } else if (action.select) {
+      const nid = nodeOfThing(docRef.current.map, action.select);
+      if (nid) reveal(nid);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** A thing dragged in from the Unsorted list: onto a bubble = under it, else where dropped. */
+  const onDropThing = (e: React.DragEvent) => {
+    const tid = e.dataTransfer.getData(THING_MIME);
+    if (!tid) return;
+    e.preventDefault();
+    if (!docRef.current.lib.things[tid]) return;
+    const have = nodeOfThing(docRef.current.map, tid);
+    if (have) return reveal(have);
+    const target = targetAt(e.clientX, e.clientY, "\u0000");
+    const pt = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    const nid = update((d) => {
+      const id = placeThing(d, tid, target ?? viewRoot);
+      if (!target) {
+        d.map.nodes[id].x = Math.round(pt.x - NODE_W / 2);
+        d.map.nodes[id].y = Math.round(pt.y - 19);
+      }
+      return id;
+    });
+    setSelectedId(nid);
+  };
 
   // ---- dragging -------------------------------------------------------
   // Drop on empty space: the bubble (and what hangs under it) stays where dropped.
@@ -969,11 +1258,7 @@ function Editor({
           >
             Tidy up
           </button>
-          <button onClick={() => setCaptureOpen(true)} title="Quick capture to Inbox (I)">
-            + Inbox (I)
-          </button>
           <button onClick={() => setDumpOpen(true)}>Brain dump (B)</button>
-          <button onClick={() => setForgotOpen(true)}>What did I forget?</button>
           <button
             disabled={selectedId === viewRoot && !focusId}
             onClick={() => (selectedId !== viewRoot ? setFocusId(selectedId) : setFocusId(null))}
@@ -1051,6 +1336,10 @@ function Editor({
         onDoubleClick={(e) => {
           if ((e.target as HTMLElement).classList.contains("react-flow__pane")) addAt(e.clientX, e.clientY);
         }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes(THING_MIME)) e.preventDefault();
+        }}
+        onDrop={onDropThing}
       >
         <ReactFlow
           nodes={nodes}
@@ -1065,12 +1354,14 @@ function Editor({
           nodeDragThreshold={4}
           onNodeContextMenu={(e, n) => {
             e.preventDefault();
-            createAndEdit((d) => addChild(d, n.id));
+            setSelectedId(n.id);
+            setMenu({ x: e.clientX, y: e.clientY, id: n.id });
           }}
           onPaneContextMenu={(e) => {
             e.preventDefault();
-            addAt(e.clientX, e.clientY);
+            setMenu({ x: e.clientX, y: e.clientY, at: { x: e.clientX, y: e.clientY } });
           }}
+          onPaneClick={() => setMenu(null)}
           onEdgeClick={(_e, edge) => {
             if (!edge.id.startsWith("link-")) return;
             const id = edge.id.slice(5);
@@ -1089,6 +1380,32 @@ function Editor({
           <Background gap={24} />
           <Controls showInteractive={false} />
         </ReactFlow>
+        {menu && (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            onClose={() => setMenu(null)}
+            items={
+              menu.id && doc.nodes[menu.id]
+                ? [
+                    { label: "Create bubble under it", run: () => createAndEdit((d) => addChild(d, menu.id!)) },
+                    ...(menu.id !== viewRoot
+                      ? [
+                          { label: "Create bubble next to it", run: () => createAndEdit((d) => addSibling(d, menu.id!)) },
+                          {
+                            label: doc.nodes[menu.id].children.length
+                              ? `Delete bubble (and the ${countDescendants(doc, menu.id)} under it)`
+                              : "Delete bubble",
+                            danger: true,
+                            run: () => deleteNode(menu.id!),
+                          },
+                        ]
+                      : []),
+                  ]
+                : [{ label: "Create bubble here", run: () => menu.at && addAt(menu.at.x, menu.at.y) }]
+            }
+          />
+        )}
         {linkDrag && (
           <svg className="link-drag">
             <line x1={linkDrag.from.x} y1={linkDrag.from.y} x2={linkDrag.to.x} y2={linkDrag.to.y} />
@@ -1131,29 +1448,6 @@ function Editor({
         />
       )}
       {helpOpen && <Help onClose={() => setHelpOpen(false)} />}
-      {captureOpen && (
-        <Capture
-          onClose={() => setCaptureOpen(false)}
-          onAdd={(text) =>
-            update((d) => {
-              const inbox = ensureInbox(d);
-              addChild(d, inbox, text, undefined, { lifecycle: "unsorted" });
-            })
-          }
-        />
-      )}
-      {forgotOpen && (
-        <Forgot
-          w={w}
-          onClose={() => setForgotOpen(false)}
-          onGo={(id) => {
-            setForgotOpen(false);
-            reveal(id);
-          }}
-          setField={setField}
-          onTouch={(id) => update((d) => touch(d, id))}
-        />
-      )}
     </UICtx.Provider>
   );
 }
@@ -1208,10 +1502,11 @@ function BrainDump({
 function Help({ onClose }: { onClose: () => void }) {
   const rows: [string, string][] = [
     ["+ Add bubble / Tab", "New bubble under the selected one"],
-    ["Right-click a bubble", "New bubble connected to it"],
-    ["Double-click or right-click empty space", "New bubble right there"],
+    ["Right-click a bubble", "Menu: create a bubble under / next to it, or delete it"],
+    ["Double-click empty space (or right-click it)", "New bubble right there"],
     ["Drag a bubble to empty space", "It stays where you drop it (what hangs under it comes along)"],
-    ["Drag a bubble onto another", "Move it under that bubble (also how you sort the Inbox)"],
+    ["Drag a bubble onto another", "Move it under that bubble"],
+    ["Drag from Unsorted (left) onto the map", "Place a captured thing on this map"],
     ["Drag the small dot under a bubble onto another", "Link / unlink them (dotted line)"],
     ["Click the × on a dotted line", "Unlink"],
     ["Tidy up", "Put everything back in the automatic layout"],
@@ -1226,7 +1521,9 @@ function Help({ onClose }: { onClose: () => void }) {
     ["X", "Done / not done (only when “Show actions” is on)"],
     ["P", "Pause / resume"],
     ["L, then click a bubble", "Link / unlink two bubbles (dotted line)"],
-    ["I", "Quick capture into the Inbox"],
+    ["⌘N (or I)", "Quick capture into Unsorted"],
+    ["⌘K", "Search everything"],
+    ["⌘1 / ⌘2", "Atlas / Rediscover"],
     ["F", "Focus on node (F again on the focused node goes up)"],
     ["Esc", "Leave focus / clear tag filter"],
     ["B", "Brain dump under the selected node"],
@@ -1524,120 +1821,51 @@ function Panel({
 
       <div className="row-label">Last touched</div>
       <div className="muted">
-        {ago(t.touchedAt)} <button onClick={onTouch}>Still on my mind</button>
+        {ago(t.touchedAt)}
       </div>
     </aside>
   );
 }
 
-// ---------------------------------------------------------------- quick capture
+// ---------------------------------------------------------------- right-click menu
 
-function Capture({ onAdd, onClose }: { onAdd: (text: string) => void; onClose: () => void }) {
-  const [val, setVal] = useState("");
-  const [added, setAdded] = useState<string[]>([]);
-  return (
-    <div className="modal-bg" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>Capture to Inbox</h3>
-        <p className="hint">Type a thought and press Enter. Sort it later by dragging it out of the Inbox.</p>
-        <input
-          className="capture"
-          autoFocus
-          value={val}
-          onChange={(e) => setVal(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") onClose();
-            if (e.key === "Enter" && val.trim()) {
-              onAdd(val.trim());
-              setAdded((a) => [...a, val.trim()]);
-              setVal("");
-            }
-          }}
-        />
-        {added.length > 0 && (
-          <ul className="captured">
-            {added.map((t, i) => (
-              <li key={i}>✓ {t}</li>
-            ))}
-          </ul>
-        )}
-        <div className="modal-actions">
-          <button onClick={onClose}>Done (Esc)</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- what did I forget?
-
-function Forgot({
-  w,
+function ContextMenu({
+  x,
+  y,
+  items,
   onClose,
-  onGo,
-  setField,
-  onTouch,
 }: {
-  w: World;
+  x: number;
+  y: number;
+  items: { label: string; run: () => void; danger?: boolean }[];
   onClose: () => void;
-  onGo: (id: string) => void;
-  setField: (id: string, patch: Partial<Thing>) => void;
-  onTouch: (id: string) => void;
 }) {
-  const [weeks, setWeeks] = useState(3);
-  const doc = w.map;
-  const list = forgotten(w, weeks * 7);
-  const path = (id: string) => {
-    const out: string[] = [];
-    for (let c = doc.nodes[id].parentId; c && c !== doc.rootId; c = doc.nodes[c].parentId)
-      out.unshift(thing(w, c).text || "(empty)");
-    return out.join(" › ");
-  };
+  useEffect(() => {
+    const close = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest(".ctx-menu")) onClose();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
   return (
-    <div className="modal-bg" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>What did I forget?</h3>
-        <p className="hint">
-          Bubbles nobody touched for{" "}
-          <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))}>
-            {[1, 2, 3, 4, 8, 12].map((w) => (
-              <option key={w} value={w}>
-                {w} week{w > 1 ? "s" : ""}
-              </option>
-            ))}
-          </select>{" "}
-          (counting everything inside them). Archived and done bubbles are left out.
-        </p>
-        {list.length === 0 ? (
-          <p className="muted">Nothing forgotten. Nice.</p>
-        ) : (
-          <ul className="forgot">
-            {list.map(({ id, last }) => {
-              const n = thing(w, id);
-              const paused = lifecycleOf(n) === "paused";
-              return (
-                <li key={id}>
-                  <div className="f-main" onClick={() => onGo(id)}>
-                    <b>{n.text || "(empty)"}</b>
-                    <small>
-                      {path(id) && <>{path(id)} · </>}
-                      {Math.floor((Date.now() - last) / DAY)} days{paused ? " · paused" : ""}
-                    </small>
-                  </div>
-                  <button title="Mark as touched today" onClick={() => onTouch(id)}>
-                    Still on my mind
-                  </button>
-                  {!paused && <button onClick={() => setField(id, { lifecycle: "paused" })}>Pause</button>}
-                  <button onClick={() => setField(id, { lifecycle: "archived" })}>Archive</button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <div className="modal-actions">
-          <button onClick={onClose}>Close</button>
-        </div>
-      </div>
-    </div>
+    <ul className="ctx-menu" style={{ left: x, top: y }} onContextMenu={(e) => e.preventDefault()}>
+      {items.map((it) => (
+        <li key={it.label}>
+          <button
+            className={it.danger ? "danger" : ""}
+            onClick={() => {
+              onClose();
+              it.run();
+            }}
+          >
+            {it.label}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
