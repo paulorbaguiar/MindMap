@@ -70,8 +70,13 @@ kbd { background: #f0f0f0; border: 1px solid #ccc; border-radius: 4px; padding: 
 .mind-node.shape-square { border-radius: 0; }
 .mind-node.shape-dashed { border-style: dashed; }
 .mind-node.status-paused { opacity: 0.5; }
-.mind-node.status-dropped { opacity: 0.3; }
-.mind-node.status-dropped .txt { text-decoration: line-through; }
+.mind-node.status-archived { opacity: 0.3; }
+.mind-node .badges > span.type-badge { background: #eef2ff; border-color: #b9c6f2; color: #3b4f9a; }
+.panel .field { display: flex; flex-direction: column; gap: 3px; }
+.panel input[type="text"] { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; }
+.panel .notes.leftoff { min-height: 56px; background: #fffdf3; }
+.panel .show-in { font: inherit; font-size: 12px; padding: 3px; }
+.panel .small { font-size: 11px; }
 .mind-node.link-from { box-shadow: 0 0 0 4px rgba(208, 129, 43, 0.5); }
 .mind-node .badges { position: absolute; top: -9px; right: 8px; display: flex; gap: 3px; font-size: 10px; font-weight: 400; }
 .mind-node .badges > span { background: #fff; border: 1px solid #ccd; border-radius: 99px; padding: 0 5px; color: #555; line-height: 15px; }
