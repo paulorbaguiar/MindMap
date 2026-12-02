@@ -221,13 +221,12 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
           }}
         />
       )}
-      {(data.notes || data.ageDays >= 14 || data.lifecycle !== "ongoing" || data.typeLabel || data.linkCount > 0) && !editing && (
+      {(data.notes || data.lifecycle !== "ongoing" || data.typeLabel || data.linkCount > 0) && !editing && (
         <span className="badges">
           {data.typeLabel && <span className="type-badge">{data.typeLabel}</span>}
           {data.lifecycle !== "ongoing" && <span>{data.lifecycle}</span>}
           {data.linkCount > 0 && <span title="Linked bubbles">🔗{data.linkCount}</span>}
           {data.notes && <span title={data.notes}>📝</span>}
-          {data.ageDays >= 14 && <span title="Days since last touched">{data.ageDays}d</span>}
         </span>
       )}
       {data.checkbox && !data.isRoot && (

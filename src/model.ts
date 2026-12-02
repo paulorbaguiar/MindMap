@@ -37,9 +37,18 @@ export type Thing = {
   /** ISO time this thing was last created/edited/moved/touched */
   touchedAt?: string;
   createdAt?: string;
-  /** map titles and inboxes are things too, but not "real" ones */
+  /** map titles (and old inboxes) are things too, but not "real" ones */
   kind?: "map" | "inbox";
+  /** Rediscover: "less" = show less often, "hidden" = never suggest */
+  rediscover?: "less" | "hidden";
+  /** last time "Still interested" was pressed on a Rediscover card */
+  interestedAt?: string;
+  /** last time Rediscover showed it (so it doesn't repeat right away) */
+  shownAt?: string;
 };
+
+/** A life area on the Atlas, holding maps (spaces). */
+export type Area = { id: string; name: string; mapIds: string[] };
 
 /** A free link between two things, shown on every map where both appear. */
 export type Link = { id: string; a: string; b: string };
@@ -48,6 +57,10 @@ export type Library = {
   version: 1;
   things: Record<string, Thing>;
   links: Link[];
+  /** captured things not placed on any map yet, newest first */
+  unsorted?: string[];
+  /** Atlas areas; unset until the Atlas is first opened */
+  areas?: Area[];
 };
 
 /** Where a thing sits on one map. */
@@ -161,21 +174,112 @@ export function nodeOfThing(map: MapDoc, thingId: string): string | undefined {
 /** Make sure the map and its things are consistent (fills gaps, never removes content). */
 export function normalize(w: World) {
   w.lib.links ??= [];
+  w.lib.unsorted ??= [];
   for (const id of Object.keys(w.map.nodes)) th(w, id);
   th(w, w.map.rootId).kind = "map";
-  ensureInbox(w);
 }
 
-export function ensureInbox(w: World): string {
-  const { map } = w;
-  if (map.inboxId && map.nodes[map.inboxId]) return map.inboxId;
+/** A "real" thing (not a map title or an old inbox). */
+export const isReal = (t?: Thing) => !!t && !t.kind;
+
+/** Quick capture: a new thing in the shared Unsorted list. Returns its id. */
+export function capture(lib: Library, text: string): string {
   const id = uid();
-  const thingId = uid();
-  w.lib.things[thingId] = { id: thingId, text: "Inbox", kind: "inbox", touchedAt: nowIso(), createdAt: nowIso() };
-  map.nodes[id] = { id, thingId, parentId: map.rootId, children: [], kind: "inbox" };
-  map.nodes[map.rootId].children.unshift(id);
-  map.inboxId = id;
+  lib.things[id] = { id, text, lifecycle: "unsorted", touchedAt: nowIso(), createdAt: nowIso() };
+  lib.unsorted = [id, ...(lib.unsorted ?? [])];
   return id;
+}
+
+/** Take a thing out of Unsorted (it now sits on a map). */
+export function unUnsort(lib: Library, thingId: string) {
+  lib.unsorted = (lib.unsorted ?? []).filter((x) => x !== thingId);
+  const t = lib.things[thingId];
+  if (t?.lifecycle === "unsorted") delete t.lifecycle;
+}
+
+/** Delete a thing everywhere it isn't placed (only for unplaced things). */
+export function deleteThing(lib: Library, thingId: string) {
+  delete lib.things[thingId];
+  lib.unsorted = (lib.unsorted ?? []).filter((x) => x !== thingId);
+  lib.links = lib.links.filter((l) => l.a !== thingId && l.b !== thingId);
+}
+
+export const SUGGESTED_AREAS = ["My life", "Entertainment", "Learning", "Home", "Career"];
+export function ensureAreas(lib: Library): Area[] {
+  lib.areas ??= SUGGESTED_AREAS.map((name) => ({ id: uid(), name, mapIds: [] }));
+  return lib.areas;
+}
+export const areaOfMap = (lib: Library, mapId: string) => (lib.areas ?? []).find((a) => a.mapIds.includes(mapId));
+
+/** Plain-text search over every real thing: title, Where I left off, notes, type fields. */
+export function search(lib: Library, query: string, limit = 40): Thing[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const scored: { t: Thing; score: number }[] = [];
+  for (const t of Object.values(lib.things)) {
+    if (!isReal(t)) continue;
+    const title = t.text.toLowerCase();
+    const rest = [t.leftOff, t.notes, ...Object.values(t.fields ?? {}), typeInfo(t.type).label]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    let score = 0;
+    let all = true;
+    for (const w of words) {
+      if (title.includes(w)) score += title.startsWith(w) ? 4 : 3;
+      else if (rest.includes(w)) score += 1;
+      else all = false;
+    }
+    if (all) scored.push({ t, score: score + (lifecycleOf(t) === "archived" ? -1 : 0) });
+  }
+  return scored
+    .sort((a, b) => b.score - a.score || (b.t.touchedAt ?? "").localeCompare(a.t.touchedAt ?? ""))
+    .slice(0, limit)
+    .map((x) => x.t);
+}
+
+const DAY_MS = 86400000;
+/**
+ * Rediscover: pick up to `n` things worth returning to. Favors Ongoing and
+ * Paused things not touched lately, spreads picks across areas, skips what
+ * was just shown, and adds a little randomness. Never looks at deadlines.
+ */
+export function pickRediscover(
+  lib: Library,
+  areaOf: (thingId: string) => string,
+  n = 3,
+  exclude: Set<string> = new Set(),
+  rand: () => number = Math.random,
+): Thing[] {
+  const now = Date.now();
+  const cands: { t: Thing; score: number; area: string }[] = [];
+  for (const t of Object.values(lib.things)) {
+    if (!isReal(t) || exclude.has(t.id) || t.rediscover === "hidden" || t.done || !t.text.trim()) continue;
+    const lc = lifecycleOf(t);
+    if (lc === "archived") continue;
+    const idle = t.touchedAt ? (now - Date.parse(t.touchedAt)) / DAY_MS : 30;
+    if (idle < 3) continue; // you just saw it
+    let score = Math.min(idle, 120) + 10;
+    if (lc === "ongoing" || lc === "paused") score *= 1.5;
+    if (lc === "explored") score *= 0.5;
+    if (t.leftOff) score *= 1.3; // easy to pick back up
+    if (t.interestedAt && now - Date.parse(t.interestedAt) > 14 * DAY_MS) score *= 1.3;
+    if (t.rediscover === "less") score *= 0.25;
+    if (t.shownAt && now - Date.parse(t.shownAt) < 2 * DAY_MS) score *= 0.2;
+    score *= 0.5 + rand();
+    cands.push({ t, score, area: areaOf(t.id) });
+  }
+  cands.sort((a, b) => b.score - a.score);
+  const out: typeof cands = [];
+  const usedAreas = new Set<string>();
+  for (const c of cands) {
+    if (out.length >= n) break;
+    if (usedAreas.has(c.area)) continue;
+    out.push(c);
+    usedAreas.add(c.area);
+  }
+  for (const c of cands) if (out.length < n && !out.includes(c)) out.push(c); // fewer areas than cards
+  return out.map((c) => c.t);
 }
 
 /** Links touching things on this map, translated to placement ids (both ends must be on the map). */
@@ -216,39 +320,7 @@ export function dropTag(w: World, tag: string) {
 
 export const stripTags = (text: string) => text.replace(TAG_RE, "").replace(/\s{2,}/g, " ").trim();
 
-/** Most recent touch anywhere in the subtree (a topic is alive if any part of it is). */
-export function lastActivity(w: World, id: string, memo = new Map<string, number>()): number {
-  const hit = memo.get(id);
-  if (hit !== undefined) return hit;
-  const t = thing(w, id);
-  let last = t.touchedAt ? Date.parse(t.touchedAt) : 0;
-  for (const c of w.map.nodes[id].children) last = Math.max(last, lastActivity(w, c, memo));
-  memo.set(id, last);
-  return last;
-}
-
-/**
- * Bubbles nobody has touched for `days` (counting their whole subtree),
- * skipping archived/done ones. Only the highest forgotten bubble of a branch is listed.
- */
-export function forgotten(w: World, days: number): { id: string; last: number }[] {
-  const cutoff = Date.now() - days * 86400000;
-  const memo = new Map<string, number>();
-  const out: { id: string; last: number }[] = [];
-  const walk = (id: string) => {
-    for (const c of w.map.nodes[id].children) {
-      const t = thing(w, c);
-      if (lifecycleOf(t) === "archived" || t.done) continue;
-      const last = lastActivity(w, c, memo);
-      if (last < cutoff && w.map.nodes[c].kind !== "inbox") out.push({ id: c, last });
-      else walk(c);
-    }
-  };
-  walk(w.map.rootId);
-  return out.sort((x, y) => x.last - y.last);
-}
-
-/** A brand-new map, with its title and inbox things added to `lib`. */
+/** A brand-new map, with its title thing added to `lib`. */
 export function newMap(lib: Library, title = "New map"): MapDoc {
   const rootId = uid();
   const thingId = uid();
@@ -259,7 +331,6 @@ export function newMap(lib: Library, title = "New map"): MapDoc {
     rootId,
     nodes: { [rootId]: { id: rootId, thingId, parentId: null, children: [] } },
   };
-  ensureInbox({ map, lib });
   return map;
 }
 
@@ -294,6 +365,7 @@ export function placeThing(w: World, thingId: string, parentId: string, index?: 
   const id = uid();
   const parent = w.map.nodes[parentId];
   w.map.nodes[id] = { id, thingId, parentId, children: [] };
+  unUnsort(w.lib, thingId);
   touch(w, parentId);
   if (index === undefined) parent.children.push(id);
   else parent.children.splice(index, 0, id);
@@ -356,9 +428,6 @@ export function move(w: World, id: string, newParentId: string, index?: number):
   np.collapsed = false;
   n.parentId = newParentId;
   clearPositions(map, id); // let it settle next to its new parent
-  // sorting something out of the Inbox: it's no longer unsorted
-  const t = th(w, id);
-  if (t.lifecycle === "unsorted" && oldParent.kind === "inbox" && np.kind !== "inbox") delete t.lifecycle;
   touch(w, id);
   return true;
 }

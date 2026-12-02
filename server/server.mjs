@@ -109,6 +109,60 @@ async function migrateOldMaps() {
 
 await migrateOldMaps();
 
+/**
+ * v0.5: the per-map Inbox bubbles become one shared Unsorted list. Inbox items
+ * without children move to Unsorted; items with children stay on their map,
+ * moved up next to the Inbox. Then the empty Inbox bubble is removed.
+ * Old map files are copied to backups/ first; the library is written first.
+ */
+async function mergeInboxes() {
+  const todo = [];
+  for (const f of (await fs.readdir(MAPS)).filter((x) => x.endsWith(".json"))) {
+    try {
+      const doc = JSON.parse(await fs.readFile(path.join(MAPS, f), "utf8"));
+      if (doc.version === 4 && Object.values(doc.nodes).some((n) => n.kind === "inbox")) todo.push({ f, doc });
+    } catch {}
+  }
+  if (!todo.length) return;
+  const lib = await readLibrary();
+  lib.unsorted ??= [];
+  await fs.mkdir(BACKUPS, { recursive: true });
+  for (const { f, doc } of todo) {
+    await fs.copyFile(path.join(MAPS, f), path.join(BACKUPS, `${path.basename(f, ".json")}-inbox-${Date.now()}.json`));
+    for (const inbox of Object.values(doc.nodes).filter((n) => n.kind === "inbox")) {
+      const parent = doc.nodes[inbox.parentId] ?? doc.nodes[doc.rootId];
+      const at = parent.children.indexOf(inbox.id);
+      const keep = [];
+      for (const cid of inbox.children) {
+        const c = doc.nodes[cid];
+        if (!c) continue;
+        if (c.children.length) {
+          c.parentId = parent.id;
+          delete c.x;
+          delete c.y;
+          keep.push(cid);
+        } else {
+          const t = lib.things[c.thingId];
+          if (t) {
+            t.lifecycle ??= "unsorted";
+            if (!lib.unsorted.includes(t.id)) lib.unsorted.push(t.id);
+          }
+          delete doc.nodes[cid];
+        }
+      }
+      parent.children.splice(Math.max(0, at), at >= 0 ? 1 : 0, ...keep);
+      delete doc.nodes[inbox.id];
+      const it = lib.things[inbox.thingId];
+      if (it && it.kind === "inbox" && !Object.values(doc.nodes).some((n) => n.thingId === it.id)) delete lib.things[it.id];
+    }
+    delete doc.inboxId;
+  }
+  await writeAtomic(LIBRARY, JSON.stringify(lib, null, 2));
+  for (const { f, doc } of todo) await writeAtomic(path.join(MAPS, f), JSON.stringify(doc, null, 2));
+  console.log(`Moved Inbox items of ${todo.length} map(s) to Unsorted`);
+}
+await mergeInboxes();
+
 const ID_RE = /^[a-z0-9-]{4,64}$/i;
 const MIME = {
   ".html": "text/html; charset=utf-8",
