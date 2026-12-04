@@ -398,3 +398,25 @@ ul.unsorted li:hover { background: var(--secondary-c); color: var(--on-secondary
 .rd-more { margin-top: 20px; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------------------------------------------------------------- v0.7.1 fixes
+   The open card must win over the generic .seg / .me rules above. */
+.mind-node .module-stack .seg button { background: color-mix(in srgb, var(--v) 14%, white); color: var(--on); font-weight: 650; }
+.mind-node .module-stack .seg button.on { background: var(--v); color: #fff; }
+.mind-node .module-stack input::placeholder, .mind-node .module-stack textarea::placeholder { color: color-mix(in srgb, var(--on) 45%, transparent); opacity: 1; }
+.mind-node .module-stack input, .mind-node .module-stack textarea, .mind-node .module-stack select { color-scheme: light; }
+.mind-node .module-stack .me-row button { background: color-mix(in srgb, var(--v) 14%, white); color: var(--on); }
+.mind-node .module-stack .add-module {
+  appearance: none; -webkit-appearance: none; border: none; text-decoration: none;
+  background: color-mix(in srgb, var(--v) 16%, white); color: var(--on);
+  font: 650 13.5px/1.2 var(--font); padding: 10px 18px; height: auto; border-radius: var(--r-full); margin: 4px 6px; cursor: pointer;
+}
+.mind-node .module-stack .add-module:hover { background: color-mix(in srgb, var(--v) 26%, white); }
+.mind-node .module-stack .me .x { background: none; }
+/* the map title while it's being typed */
+.mind-node.root .edit { text-align: center; color: var(--on-root); }
+.mind-node.root ::selection, .mind-node.root .edit::selection { background: rgba(255, 255, 255, 0.32); color: var(--on-root); }
+.mind-node.root .txt { user-select: none; -webkit-user-select: none; }
+/* the card opener: bigger and always findable */
+.mind-node .chevron { width: 30px; height: 30px; right: 8px; bottom: 7px; opacity: 0.55; }
+.mind-node:hover .chevron, .mind-node.selected .chevron, .mind-node.expanded .chevron { opacity: 1; }
