@@ -126,3 +126,13 @@ dependency-free Node server (`server/server.mjs`) that only listens on
 - **Templates** replace the fixed types: a name, a color and the modules a new bubble starts with. Type a template name in the side panel to pick one (autocomplete) or to create a new one from the bubble's modules. Switching template drops the old template's modules you never filled in. **Templates** (left side) renames, recolors, edits default modules, merges and deletes them.
 - **P** sets the Status to Paused (or back to In progress). **Archived** is a checkbox in the side panel.
 - Upgrade: on first start the server turns Book / Game / Series / Idea into templates and old fields, "Where I left off", notes, lifecycle and checkboxes into modules. The old library is copied to `backups/library-v1-*.json` first.
+
+## v0.7: Material 3 Expressive, light and dark
+
+- **New look** inspired by Material 3 Expressive: Roboto Flex (bundled, works offline), big rounded shapes, bold tonal colors, springy motion. **Light, dark or follow the Mac**: the switch at the bottom of the left side.
+- **Bubbles are filled cards** in their template's color (or their own), with the template name on top and the connecting line in the same color. The map's title is a round "cookie" shape.
+- **The open card is the only editor for modules.** The ⌄ on a bubble (or **M**) opens a card under it where every module is edited, reordered, starred (★ = shown on the closed bubble) or removed, and new ones are added. The card pans into view when it opens.
+- **The side panel is gone.** Template, size, color, links and other maps live in **Details** (button in the bottom toolbar, **D**, or right-click → Details…), a sheet that floats over the map only when asked for.
+- **More room for the map**: the title, search and save state float at the top; a floating toolbar (Focus, Brain dump, Details, ⋯) and the **+** button float at the bottom. Undo/redo, Tidy up, Hide archived, Hide #tags and the shortcuts moved into ⋯.
+- **One + beside each bubble** replaces the orange link dot: click it for a new bubble under that one, or drag it onto another bubble to link (or unlink) them.
+- **Atlas is the home screen**: a greeting, a big Rediscover card (Open / Still want it / Not now; ⋯ for Show less often, Never suggest, Archive) and the areas as colored tiles. The sidebar groups maps by area.

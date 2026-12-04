@@ -1,7 +1,7 @@
 // Screens around the map editor: Atlas, Rediscover, Search, Quick Capture and
 // the card that shows a thing that isn't open on a map.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { MapMeta } from "./api";
+import type { MapMeta, Places } from "./api";
 import {
   firstNoteOf,
   isArchived,
@@ -11,11 +11,14 @@ import {
   statusLabel,
   statusOf,
   templateOf,
+  colorOf,
+  toneVars,
   type Area,
   type Library,
   type Thing,
 } from "./model";
 import { ThingEditor, type EditThing } from "./modules";
+import { shapeFor } from "./shapes";
 
 const ago = (iso?: string) => {
   if (!iso) return "";
@@ -244,9 +247,27 @@ export function ThingCard({
 
 // ---------------------------------------------------------------- Atlas
 
+const AREA_TONES = ["purple", "green", "orange", "blue", "pink", "yellow", "gray"];
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+};
+
+type RediscoverProps = {
+  lib: Library;
+  maps: MapMeta[];
+  whereIs: (thingId: string) => string[];
+  pick: (n: number, exclude: Set<string>) => Thing[];
+  onAction: (thingId: string, a: RediscoverAction) => void;
+  markShown: (ids: string[]) => void;
+};
+
 export function Atlas({
   areas,
   maps,
+  lib,
+  places,
+  rediscover,
   unsortedCount,
   onOpenMap,
   onNewMap,
@@ -255,6 +276,9 @@ export function Atlas({
 }: {
   areas: Area[];
   maps: MapMeta[];
+  lib: Library;
+  places: Places;
+  rediscover: RediscoverProps;
   unsortedCount: number;
   onOpenMap: (id: string) => void;
   onNewMap: (areaId?: string) => void;
@@ -264,6 +288,16 @@ export function Atlas({
   const filed = new Set(areas.flatMap((a) => a.mapIds));
   const unfiled = maps.filter((m) => !filed.has(m.id));
   const title = (id: string) => maps.find((m) => m.id === id)?.title || "Untitled";
+  const counts = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const [tid, ms] of Object.entries(places)) {
+      const t = lib.things[tid];
+      if (!t || t.kind) continue;
+      for (const m of ms) c.set(m, (c.get(m) ?? 0) + 1);
+    }
+    return c;
+  }, [places, lib]);
+  const thingCount = Object.values(lib.things).filter((t) => !t.kind).length;
 
   const moveMap = (mapId: string, toArea: string) =>
     setAreas((as) => {
@@ -274,7 +308,11 @@ export function Atlas({
   const MapChip = ({ id }: { id: string }) => (
     <li className="map-chip">
       <span className="go" onClick={() => onOpenMap(id)} title="Open this map">
-        {title(id)}
+        <svg className="map-shape" viewBox="0 0 100 100" aria-hidden>
+          <path d={shapeFor(id)} />
+        </svg>
+        <span className="map-name">{title(id)}</span>
+        <small>{counts.get(id) ?? 0}</small>
       </span>
       <select
         value=""
@@ -295,12 +333,25 @@ export function Atlas({
   return (
     <div className="view atlas">
       <div className="view-head">
-        <h2>My life</h2>
-        <p className="muted">Your areas and the maps inside them. Click a map to open it.</p>
+        <h1 className="display">{greeting()}</h1>
+        <p className="sub">
+          {areas.length} area{areas.length === 1 ? "" : "s"} · {maps.length} map{maps.length === 1 ? "" : "s"} · {thingCount} thing
+          {thingCount === 1 ? "" : "s"}
+          {unsortedCount > 0 && (
+            <>
+              {" · "}
+              <button className="text-btn" onClick={onShowUnsorted}>
+                {unsortedCount} unsorted
+              </button>
+            </>
+          )}
+        </p>
       </div>
+      <Rediscover {...rediscover} compact />
+      <h2 className="section-title">Areas</h2>
       <div className="area-grid">
         {areas.map((a, i) => (
-          <section key={a.id} className="area-card">
+          <section key={a.id} className="area-card" style={toneVars(AREA_TONES[i % AREA_TONES.length]) as React.CSSProperties}>
             <header>
               <strong
                 onDoubleClick={() => {
@@ -312,11 +363,7 @@ export function Atlas({
                 {a.name}
               </strong>
               <span className="area-tools">
-                <button
-                  title="Move left"
-                  disabled={i === 0}
-                  onClick={() => setAreas((as) => void as.splice(i - 1, 0, as.splice(i, 1)[0]))}
-                >
+                <button title="Move left" disabled={i === 0} onClick={() => setAreas((as) => void as.splice(i - 1, 0, as.splice(i, 1)[0]))}>
                   ←
                 </button>
                 <button
@@ -350,9 +397,8 @@ export function Atlas({
                 <MapChip key={id} id={id} />
               ))}
             </ul>
-            {a.mapIds.length === 0 && <p className="muted small">No maps here yet.</p>}
             <button className="add" onClick={() => onNewMap(a.id)}>
-              + New map here
+              + New map
             </button>
           </section>
         ))}
@@ -366,11 +412,12 @@ export function Atlas({
                 <MapChip key={m.id} id={m.id} />
               ))}
             </ul>
-            <p className="muted small">Use ⋯ to move a map into an area.</p>
+            <p className="hint small">Use ⋯ to move a map into an area.</p>
           </section>
         )}
         <section className="area-card ghost">
           <button
+            className="add"
             onClick={() => {
               const n = prompt("Name of the new area", "");
               if (n?.trim()) setAreas((as) => void as.push({ id: Math.random().toString(36).slice(2, 10), name: n.trim(), mapIds: [] }));
@@ -378,11 +425,6 @@ export function Atlas({
           >
             + Add area
           </button>
-          {unsortedCount > 0 && (
-            <button className="link" onClick={onShowUnsorted}>
-              {unsortedCount} unsorted thing{unsortedCount > 1 ? "s" : ""}
-            </button>
-          )}
         </section>
       </div>
     </div>
@@ -391,32 +433,23 @@ export function Atlas({
 
 // ---------------------------------------------------------------- Rediscover
 
-export type RediscoverAction = "open" | "interested" | "less" | "hide" | "archive";
+export type RediscoverAction = "open" | "interested" | "skip" | "less" | "hide" | "archive";
 
-export function Rediscover({
-  lib,
-  maps,
-  whereIs,
-  pick,
-  onAction,
-  markShown,
-}: {
-  lib: Library;
-  maps: MapMeta[];
-  whereIs: (thingId: string) => string[];
-  pick: (n: number, exclude: Set<string>) => Thing[];
-  onAction: (thingId: string, a: RediscoverAction) => void;
-  markShown: (ids: string[]) => void;
-}) {
+/**
+ * Things worth coming back to. Full screen on ⌘2; `compact` is the strip on
+ * the Atlas: one big card and a couple of small ones.
+ */
+export function Rediscover({ lib, maps, whereIs, pick, onAction, markShown, compact }: RediscoverProps & { compact?: boolean }) {
   const [ids, setIds] = useState<string[]>([]);
   const seen = useRef(new Set<string>());
-  const fill = (keep: string[], n: number) => {
-    const fresh = pick(n, new Set([...seen.current, ...keep])).map((t) => t.id);
+  const n = 3;
+  const fill = (keep: string[], k: number) => {
+    const fresh = pick(k, new Set([...seen.current, ...keep])).map((t) => t.id);
     fresh.forEach((id) => seen.current.add(id));
     if (fresh.length) markShown(fresh);
     setIds([...keep, ...fresh]);
   };
-  useEffect(() => fill([], 3), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => fill([], n), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = (id: string, a: RediscoverAction) => {
     onAction(id, a);
@@ -424,50 +457,101 @@ export function Rediscover({
   };
   const cards = ids.map((id) => lib.things[id]).filter(Boolean);
 
+  const Actions = ({ t }: { t: Thing }) => (
+    <div className="rd-actions">
+      <button className="primary" onClick={() => act(t.id, "open")}>
+        Open
+      </button>
+      <button onClick={() => act(t.id, "interested")} title="Keep it around, and ask again later">
+        Still want it
+      </button>
+      <button onClick={() => act(t.id, "skip")} title="Show me something else for now">
+        Not now
+      </button>
+      <select
+        value=""
+        title="More"
+        onChange={(e) => e.target.value && act(t.id, e.target.value as RediscoverAction)}
+      >
+        <option value="">⋯</option>
+        <option value="less">Show less often</option>
+        <option value="hide">Never suggest this</option>
+        <option value="archive">Archive it</option>
+      </select>
+    </div>
+  );
+  const Hero = ({ t }: { t: Thing }) => (
+    <article className="rd-hero">
+      <svg className="sun" viewBox="0 0 100 100" aria-hidden>
+        <circle cx="50" cy="50" r="48" />
+        <path d={shapeFor(t.id)} transform="translate(18 18) scale(.64)" />
+      </svg>
+      <div className="rd-kicker">
+        ✺ Rediscover{templateOf(lib, t) ? ` · ${templateOf(lib, t)!.name}` : ""}
+        {t.touchedAt ? ` · untouched ${ago(t.touchedAt)}` : ""}
+      </div>
+      <h3 onClick={() => act(t.id, "open")}>{t.text}</h3>
+      {(leftOffOf(t) || firstNoteOf(t)) && <p className="rd-left">{leftOffOf(t) ? "Left off: " + firstLine(leftOffOf(t)) : firstLine(firstNoteOf(t))}</p>}
+      <p className="rd-where">{whereText(lib, maps, whereIs(t.id), t.id)}</p>
+      <Actions t={t} />
+    </article>
+  );
+  const Small = ({ t }: { t: Thing }) => (
+    <article className="rd-small" style={toneVars(colorOf(lib, t)) as React.CSSProperties} onClick={() => act(t.id, "open")}>
+      <svg className="rd-shape" viewBox="0 0 100 100" aria-hidden>
+        <path d={shapeFor(t.id)} />
+      </svg>
+      <div>
+        <b>{t.text}</b>
+        <span>
+          {[templateOf(lib, t)?.name, t.touchedAt && ago(t.touchedAt), leftOffOf(t) && firstLine(leftOffOf(t))].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+    </article>
+  );
+
+  if (compact) {
+    if (!cards.length)
+      return (
+        <div className="rd-empty">
+          ✺ Nothing to rediscover yet. Things you haven't touched for a few days show up here.
+        </div>
+      );
+    return (
+      <div className="rd-strip">
+        <Hero t={cards[0]} />
+        {cards.length > 1 && (
+          <div className="rd-side">
+            {cards.slice(1).map((t) => (
+              <Small key={t.id} t={t} />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="view rediscover">
       <div className="view-head">
-        <h2>Rediscover</h2>
-        <p className="muted">Things from your life you might enjoy returning to. No pressure: ignore them if you like.</p>
+        <h1 className="display">Rediscover</h1>
+        <p className="sub">Things from your life you might enjoy returning to. No pressure: ignore them if you like.</p>
       </div>
       {cards.length === 0 ? (
-        <p className="muted">
-          Nothing to suggest right now. Things you haven't touched for a few days show up here, so come back another
-          time.
-        </p>
+        <div className="rd-empty">
+          Nothing to suggest right now. Things you haven't touched for a few days show up here, so come back another time.
+        </div>
       ) : (
         <div className="rd-grid">
           {cards.map((t) => (
-            <article key={t.id} className="rd-card">
-              <div className="rd-top">
-                <Meta t={t} lib={lib} />
-                <span className="muted small">{whereText(lib, maps, whereIs(t.id), t.id)}</span>
-              </div>
-              <h3 onClick={() => act(t.id, "open")}>{t.text}</h3>
-              {leftOffOf(t) ? (
-                <p className="rd-left">
-                  <span className="row-label">Where I left off</span>
-                  {leftOffOf(t)}
-                </p>
-              ) : firstNoteOf(t) ? (
-                <p className="rd-left">{firstLine(firstNoteOf(t))}</p>
-              ) : null}
-              {t.touchedAt && <p className="muted small">Last touched {ago(t.touchedAt)}</p>}
-              <div className="rd-actions">
-                <button className="primary" onClick={() => act(t.id, "open")}>
-                  Open
-                </button>
-                <button onClick={() => act(t.id, "interested")}>Still interested</button>
-                <button onClick={() => act(t.id, "less")}>Show less often</button>
-                <button onClick={() => act(t.id, "hide")}>Hide from Rediscover</button>
-                <button onClick={() => act(t.id, "archive")}>Archive</button>
-              </div>
-            </article>
+            <Hero key={t.id} t={t} />
           ))}
         </div>
       )}
       <div className="rd-more">
-        <button onClick={() => fill([], 3)}>Show me others</button>
+        <button className="tonal" onClick={() => fill([], n)}>
+          Show me others
+        </button>
       </div>
     </div>
   );
