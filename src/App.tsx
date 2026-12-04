@@ -779,7 +779,8 @@ function Editor({
             stroke: toneVars(colorOf(w.lib, thing(w, id)))["--line"],
             strokeWidth: pid === viewRoot ? 4.5 : doc.nodes[id].children.length ? 3.5 : 3,
             strokeLinecap: "round",
-            opacity: faded(id),
+            // a line leaving from under an open card would run along it: fade it
+            opacity: expanded.has(pid) ? Math.min(0.25, faded(id)) : faded(id),
           },
         });
       }
@@ -806,7 +807,7 @@ function Editor({
       });
     }
     return out;
-  }, [positions, w, doc, links, viewRoot]);
+  }, [positions, w, doc, links, viewRoot, expanded]);
 
   // keep selection valid
   useEffect(() => {
