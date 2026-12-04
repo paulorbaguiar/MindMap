@@ -6,6 +6,7 @@ import {
   applyTemplate,
   blueprint,
   COLORS,
+  DEFAULT_TONE,
   deleteTemplate,
   kindLabel,
   mergeTemplates,
@@ -122,117 +123,6 @@ export function ModuleMini({ m }: { m: Module }) {
   );
 }
 
-// ---------------------------------------------------------------- expanded stack (overlay)
-
-/**
- * One module as a card in the expanded stack under a bubble. Quick changes
- * (progress ±1, ticking items, stars, status) work right here; everything
- * else is edited in the side panel.
- */
-export function ModuleCard({ m, onChange }: { m: Module; onChange: (patch: Partial<Module>) => void }) {
-  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-  let body: React.ReactNode = null;
-  switch (m.kind) {
-    case "progress":
-      body = (
-        <>
-          <div className="mc-head">{m.title || "Progress"}</div>
-          {m.total ? (
-            <span className="bar big">
-              <span style={{ width: pct(m) + "%" }} />
-            </span>
-          ) : null}
-          <div className="mc-row">
-            <button className="nodrag" onClick={(e) => (stop(e), onChange({ current: Math.max(0, (m.current ?? 0) - 1) }))}>
-              −
-            </button>
-            <span>
-              {m.current ?? 0}
-              {m.total ? ` / ${m.total}` : ""} {m.unit ?? ""}
-            </span>
-            <button className="nodrag" onClick={(e) => (stop(e), onChange({ current: (m.current ?? 0) + 1 }))}>
-              +
-            </button>
-          </div>
-        </>
-      );
-      break;
-    case "field":
-      body = (
-        <div>
-          <span className="mc-key">{m.key || "Field"}:</span> {m.value || <span className="muted">—</span>}
-        </div>
-      );
-      break;
-    case "status":
-      body = (
-        <div className="mc-status">
-          {STATUSES.map((s) => (
-            <button
-              key={s.key}
-              className={"nodrag st-" + s.key + (m.status === s.key ? " on" : "")}
-              onClick={(e) => (stop(e), onChange({ status: m.status === s.key ? undefined : s.key }))}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-      );
-      break;
-    case "note":
-      body = (
-        <>
-          {m.title && <div className="mc-head">{m.title}</div>}
-          <div className="mc-note nowheel">{m.text || <span className="muted">Empty. Write it in the side panel.</span>}</div>
-        </>
-      );
-      break;
-    case "checklist":
-      body = (
-        <>
-          {m.title && <div className="mc-head">{m.title}</div>}
-          {(m.items ?? []).map((it) => (
-            <label key={it.id} className="mc-check nodrag" onClick={stop}>
-              <input
-                type="checkbox"
-                checked={!!it.done}
-                onChange={() =>
-                  onChange({ items: (m.items ?? []).map((x) => (x.id === it.id ? { ...x, done: !x.done || undefined } : x)) })
-                }
-              />
-              <span className={it.done ? "done" : ""}>{it.text}</span>
-            </label>
-          ))}
-          {!(m.items ?? []).length && <span className="muted">No items yet.</span>}
-        </>
-      );
-      break;
-    case "link":
-      body = m.url ? (
-        <a className="nodrag" href={m.url} target="_blank" rel="noreferrer" onClick={stop}>
-          🔗 {m.label || m.url}
-        </a>
-      ) : (
-        <span className="muted">🔗 No address yet</span>
-      );
-      break;
-    case "rating":
-      body = <Stars value={m.rating} onSet={(r) => onChange({ rating: r })} />;
-      break;
-    case "image":
-      body = m.file ? (
-        <figure className="mc-img">
-          <img src={api.imageUrl(m.file)} alt={m.caption ?? ""} draggable={false} />
-          {m.caption && <figcaption>{m.caption}</figcaption>}
-        </figure>
-      ) : (
-        <span className="muted">🖼 No picture yet. Add one in the side panel.</span>
-      );
-      break;
-  }
-  return <div className="module-card">{body}</div>;
-}
-
 function Stars({ value, onSet }: { value?: number; onSet: (r: number | undefined) => void }) {
   return (
     <span className="stars nodrag">
@@ -253,12 +143,13 @@ function Stars({ value, onSet }: { value?: number; onSet: (r: number | undefined
   );
 }
 
-// ---------------------------------------------------------------- editor (side panel / card)
+// ---------------------------------------------------------------- editor (open card / thing card)
 
 /** Change a thing (and maybe the library), e.g. through the open map so ⌘Z works. */
 export type EditThing = (fn: (t: Thing, lib: Library) => void) => void;
 
-function ModuleEditor({
+/** One module, fully editable: used in a bubble's open card and in the thing card. */
+export function ModuleEditor({
   m,
   pinned,
   first,
@@ -297,7 +188,16 @@ function ModuleEditor({
     case "progress":
       body = (
         <>
-          <SavedText value={m.title ?? ""} placeholder="Title (Reading, Episodes…)" onSave={(v) => set({ title: v })} />
+          <SavedText className="me-title" value={m.title ?? ""} placeholder="Title (Reading, Episodes…)" onSave={(v) => set({ title: v })} />
+          <div className="big-num">
+            <b>{m.total ? Math.round(pct(m)) + "%" : m.current ?? 0}</b>
+            <span>{m.total ? `${m.current ?? 0} of ${m.total} ${m.unit ?? ""}` : m.unit ?? ""}</span>
+          </div>
+          {m.total ? (
+            <span className="bar big">
+              <span style={{ width: pct(m) + "%" }} />
+            </span>
+          ) : null}
           <div className="me-row">
             <button onClick={() => set({ current: Math.max(0, (m.current ?? 0) - 1) })}>−</button>
             <SavedText className="num" type="number" value={String(m.current ?? 0)} onSave={(v) => set({ current: numOrUndef(v) ?? 0 })} />
@@ -331,7 +231,7 @@ function ModuleEditor({
     case "note":
       body = (
         <>
-          <SavedText value={m.title ?? ""} placeholder="Title (Where I left off…)" onSave={(v) => set({ title: v })} />
+          <SavedText className="me-title" value={m.title ?? ""} placeholder="Title (Where I left off…)" onSave={(v) => set({ title: v })} />
           <SavedText multiline className="notes" value={m.text ?? ""} placeholder="Write here…" onSave={(v) => set({ text: v })} />
         </>
       );
@@ -339,7 +239,7 @@ function ModuleEditor({
     case "checklist":
       body = (
         <>
-          <SavedText value={m.title ?? ""} placeholder="Title (optional)" onSave={(v) => set({ title: v })} />
+          <SavedText className="me-title" value={m.title ?? ""} placeholder="Title (optional)" onSave={(v) => set({ title: v })} />
           {items.map((it) => (
             <div key={it.id} className="me-row">
               <input
@@ -470,17 +370,22 @@ export function AddModule({ onAdd, label = "+ Add module…", short }: { onAdd: 
   );
 }
 
-/** Template, size, color and modules of a thing. Used by the side panel and the thing card. */
+/**
+ * Template, size, color and (unless showModules is false) modules of a thing.
+ * The Details sheet on a map leaves modules out: those live in the bubble's open card.
+ */
 export function ThingEditor({
   t,
   lib,
   edit,
   onManageTemplates,
+  showModules = true,
 }: {
   t: Thing;
   lib: Library;
   edit: EditThing;
   onManageTemplates: () => void;
+  showModules?: boolean;
 }) {
   const tpl = templateOf(lib, t);
   const mods = t.modules ?? [];
@@ -556,6 +461,8 @@ export function ThingEditor({
         onPick={(c) => edit((tt) => void (c ? (tt.color = c) : delete tt.color))}
       />
 
+      {showModules && (
+        <>
       <div className="row-label">Modules</div>
       {mods.length === 0 && <div className="muted">No modules yet. Add progress, a status, notes…</div>}
       {mods.map((m, i) => (
@@ -564,13 +471,19 @@ export function ThingEditor({
       <AddModule
         onAdd={(k) =>
           edit((tt) => {
-            tt.modules = [...(tt.modules ?? []), newModule(k, k === "note" && !(tt.modules ?? []).some((x) => x.kind === "note") ? { title: "Where I left off" } : k === "progress" ? { current: 0 } : {})];
+            tt.modules = [...(tt.modules ?? []), starterModule(tt, k)];
           })
         }
       />
+        </>
+      )}
     </div>
   );
 }
+
+/** A new module of this kind, with a sensible start (the first note is "Where I left off"). */
+export const starterModule = (t: Thing, k: ModuleKind): Module =>
+  newModule(k, k === "note" && !(t.modules ?? []).some((x) => x.kind === "note") ? { title: "Where I left off" } : k === "progress" ? { current: 0 } : {});
 
 /** The datalist that gives the template box its autocomplete. */
 function TemplateList({ lib }: { lib: Library }) {
@@ -588,8 +501,8 @@ export function ColorPicker({ value, fallback, onPick }: { value?: string; fallb
     <div className="swatches">
       <button
         className={"sw" + (!value ? " on" : "")}
-        style={fallback ? { background: COLORS[fallback]?.bg, borderColor: COLORS[fallback]?.border } : { background: "#fff" }}
-        title={fallback ? "Template color" : "None"}
+        style={{ background: COLORS[fallback ?? DEFAULT_TONE]?.bg, borderColor: COLORS[fallback ?? DEFAULT_TONE]?.border }}
+        title={fallback ? "Template color" : "Default (blue)"}
         onClick={() => onPick(undefined)}
       />
       {Object.entries(COLORS).map(([k, c]) => (
@@ -622,7 +535,7 @@ export function TemplateManager({
       <div className="modal tpl-manager" onMouseDown={(e) => e.stopPropagation()}>
         <h3>Templates</h3>
         <p className="hint">
-          A template is a name, a color and the modules a new bubble starts with. Pick one in a bubble's side panel, or type
+          A template is a name, a color and the modules a new bubble starts with. Pick one in a bubble's Details (D), or type
           a new name there to create one. Any bubble can still take any module.
         </p>
         <div className="tpl-list">

@@ -1,7 +1,8 @@
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
-import { COLORS, sizeInfo, splitTags, stripTags, type Module, type Size, type StatusValue } from "./model";
-import { ModuleCard, ModuleMini } from "./modules";
+import { sizeInfo, splitTags, stripTags, toneVars, type Module, type Size, type StatusValue } from "./model";
+import { AddModule, ModuleEditor, ModuleMini, type EditThing } from "./modules";
+import { COOKIE_ROOT } from "./shapes";
 
 export type MindNodeData = {
   text: string;
@@ -40,11 +41,15 @@ export type UIState = {
   commitEdit: (id: string, text: string, then?: "child" | "sibling") => void;
   cancelEdit: (id: string) => void;
   toggleExpand: (id: string) => void;
-  updateModule: (id: string, moduleId: string, patch: Partial<Module>) => void;
+  /** change the thing behind a bubble (modules edited in its open card) */
+  editThing: (id: string) => EditThing;
+  addModule: (id: string, kind: Module["kind"]) => void;
+  /** new bubble under this one, ready to type */
+  addChildOf: (id: string) => void;
   toggleCollapse: (id: string) => void;
   toggleTag: (tag: string) => void;
-  /** start dragging a link line out of this bubble's link handle */
-  beginLinkDrag: (id: string, e: React.PointerEvent) => void;
+  /** start dragging a link line out of this bubble's + handle */
+  beginLinkDrag: (id: string, from: HTMLElement, clientX: number, clientY: number) => void;
 };
 export const UICtx = createContext<UIState>(null as unknown as UIState);
 
@@ -114,6 +119,45 @@ const SIDES = [
   ["b", Position.Bottom],
 ] as const;
 
+/**
+ * The "+" next to a bubble: click = new bubble under it, drag onto another
+ * bubble = link (or unlink) the two.
+ */
+function PlusHandle({ id }: { id: string }) {
+  const ui = useContext(UICtx);
+  return (
+    <button
+      className="plus nodrag nopan"
+      title="Click: new bubble under this one · Drag onto another bubble: link them"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const el = e.currentTarget;
+        const x0 = e.clientX;
+        const y0 = e.clientY;
+        const move = (ev: PointerEvent) => {
+          if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+          done();
+          ui.beginLinkDrag(id, el, ev.clientX, ev.clientY);
+        };
+        const up = () => {
+          done();
+          ui.addChildOf(id);
+        };
+        const done = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      +
+    </button>
+  );
+}
+
 function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
   const ui = useContext(UICtx);
   const selected = ui.selectedId === id;
@@ -125,7 +169,6 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
     selected && "selected",
     data.isRoot && "root",
     data.isTopic && "topic",
-    data.isInbox && "inbox",
     data.status && "status-" + data.status,
     data.archived && "status-archived",
     data.expanded && "expanded",
@@ -135,71 +178,64 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
     .filter(Boolean)
     .join(" ");
 
-  const c = data.color ? COLORS[data.color] : undefined;
-  const colorStyle = c && !data.isRoot ? { background: c.bg, borderColor: c.border } : {};
+  const style = data.isRoot
+    ? {}
+    : ({ width: si.w, fontSize: si.font, ...toneVars(data.color) } as React.CSSProperties);
+  const text = data.text
+    ? (ui.hideTags ? ([{ text: stripTags(data.text) || data.text }] as { text: string; tag?: string }[]) : splitTags(data.text)).map((p, i) =>
+        p.tag ? (
+          <span
+            key={i}
+            className={"tag nodrag" + (ui.activeTags.includes(p.tag) ? " on" : "")}
+            onClick={(e) => {
+              e.stopPropagation();
+              ui.toggleTag(p.tag!);
+            }}
+          >
+            {p.text}
+          </span>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )
+    : <span className="placeholder">(empty)</span>;
+
   return (
-    <div className={cls} style={{ width: si.w, fontSize: si.font, ...colorStyle }} title={data.notes || undefined}>
+    <div className={cls} style={style} title={data.notes || undefined}>
       {SIDES.map(([k, pos]) => (
         <Handle key={"t" + k} type="target" position={pos} id={"t-" + k} className="hdl" />
       ))}
       {SIDES.map(([k, pos]) => (
         <Handle key={"s" + k} type="source" position={pos} id={"s-" + k} className="hdl" />
       ))}
-      {!editing && (
-        <span
-          className="link-dot nodrag nopan"
-          title="Drag onto another bubble to link (or unlink) them"
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            ui.beginLinkDrag(id, e);
-          }}
-        />
+      {data.isRoot && (
+        <svg className="cookie" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+          <path d={COOKIE_ROOT} />
+        </svg>
       )}
-      {(data.typeLabel || data.archived || data.linkCount > 0) && !editing && (
-        <span className="badges">
-          {data.typeLabel && <span className="type-badge">{data.typeLabel}</span>}
-          {data.archived && <span>archived</span>}
-          {data.linkCount > 0 && <span title="Linked bubbles">🔗{data.linkCount}</span>}
-        </span>
+      {!data.isRoot && !editing && (data.typeLabel || data.archived || data.linkCount > 0) && (
+        <div className="node-head">
+          {data.typeLabel && <span className="tpl">{data.typeLabel}</span>}
+          <span className="badges">
+            {data.archived && <span>archived</span>}
+            {data.linkCount > 0 && <span title="Linked bubbles">🔗 {data.linkCount}</span>}
+          </span>
+        </div>
       )}
       <div className="body">
-        {editing ? (
-          <EditBox id={id} initial={data.text} />
-        ) : (
-          <span className="txt">
-            {data.text
-              ? (ui.hideTags ? [{ text: stripTags(data.text) || data.text }] as { text: string; tag?: string }[] : splitTags(data.text)).map((p, i) =>
-                  p.tag ? (
-                    <span
-                      key={i}
-                      className={"tag nodrag" + (ui.activeTags.includes(p.tag) ? " on" : "")}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        ui.toggleTag(p.tag!);
-                      }}
-                    >
-                      {p.text}
-                    </span>
-                  ) : (
-                    <span key={i}>{p.text}</span>
-                  ),
-                )
-              : <span className="placeholder">(empty)</span>}
-          </span>
-        )}
+        {editing ? <EditBox id={id} initial={data.text} /> : <span className="txt">{text}</span>}
         {data.pinned && !data.expanded && <ModuleMini m={data.pinned} />}
       </div>
-      {data.modules.length > 0 && (
+      {!data.isRoot && !editing && (
         <button
           className="nodrag chevron"
-          title={data.expanded ? "Close modules" : `Open modules (${data.modules.length})`}
+          title={data.expanded ? "Close card (M)" : data.modules.length ? `Open card: ${data.modules.length} module(s) (M)` : "Open card to add modules (M)"}
           onClick={(e) => {
             e.stopPropagation();
             ui.toggleExpand(id);
           }}
         >
-          {data.expanded ? "⌃" : "⌄"}
+          {data.expanded ? "⌃" : data.modules.length ? "⌄" : "＋"}
         </button>
       )}
       {data.hasKids && (
@@ -214,13 +250,26 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
           {data.collapsed ? `+${data.hiddenCount}` : "−"}
         </button>
       )}
+      {!editing && <PlusHandle id={id} />}
       {data.expanded && (
-        <div className="module-stack nodrag nopan nowheel" style={{ width: si.w }} onDoubleClick={(e) => e.stopPropagation()}>
-          {data.modules.map((m) => (
-            <div key={m.id} className="module-wrap" style={colorStyle}>
-              <ModuleCard m={m} onChange={(patch) => ui.updateModule(id, m.id, patch)} />
-            </div>
+        <div
+          className="module-stack nodrag nopan nowheel"
+          style={{ minWidth: Math.max(si.w, 290) }}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {data.modules.map((m, i) => (
+            <ModuleEditor
+              key={m.id}
+              m={m}
+              pinned={data.pinned?.id === m.id}
+              first={i === 0}
+              last={i === data.modules.length - 1}
+              edit={ui.editThing(id)}
+            />
           ))}
+          {data.modules.length === 0 && <p className="stack-empty">No modules yet. Add progress, a status, notes…</p>}
+          <AddModule short label="+ Add module" onAdd={(k) => ui.addModule(id, k)} />
         </div>
       )}
     </div>

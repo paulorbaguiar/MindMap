@@ -19,6 +19,7 @@ import {
   clone,
   bubbleBox,
   colorOf,
+  toneVars,
   countDescendants,
   dropTag,
   areaOfMap,
@@ -54,13 +55,45 @@ import {
   type Thing,
   type World,
 } from "./model";
-import { SavedText, TemplateManager, ThingEditor, type EditThing } from "./modules";
+import { SavedText, starterModule, TemplateManager, ThingEditor, type EditThing } from "./modules";
+import { COOKIE_LOGO, shapeFor } from "./shapes";
 import { MindNode, UICtx, type MindFlowNode, type UIState } from "./MindNode";
-import { Atlas, CaptureBox, Rediscover, rediscoverPatch, SearchBox, ThingCard } from "./Views";
+import { Atlas, CaptureBox, Rediscover, rediscoverPatch, SearchBox, ThingCard, type RediscoverAction } from "./Views";
 
 const nodeTypes = { mind: MindNode };
 const LAST_KEY = "mindmap:lastMap";
 const HIDE_TAGS_KEY = "mindmap:hideTags";
+const THEME_KEY = "mindmap:theme";
+export type ThemePref = "system" | "light" | "dark";
+/** Light / dark / follow the Mac, remembered on this Mac. */
+function useTheme(): [ThemePref, "light" | "dark", (p: ThemePref) => void] {
+  const [pref, setPref] = useState<ThemePref>(() => {
+    try {
+      const v = localStorage.getItem(THEME_KEY);
+      return v === "light" || v === "dark" ? v : "system";
+    } catch {
+      return "system";
+    }
+  });
+  const mq = useMemo(() => window.matchMedia("(prefers-color-scheme: dark)"), []);
+  const [sysDark, setSysDark] = useState(mq.matches);
+  useEffect(() => {
+    const on = () => setSysDark(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [mq]);
+  const resolved = pref === "system" ? (sysDark ? "dark" : "light") : pref;
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolved;
+  }, [resolved]);
+  const set = (p: ThemePref) => {
+    setPref(p);
+    try {
+      localStorage.setItem(THEME_KEY, p);
+    } catch {}
+  };
+  return [pref, resolved, set];
+}
 const readFlag = (key: string) => {
   try {
     return localStorage.getItem(key) === "1";
@@ -120,6 +153,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [cardId, setCardId] = useState<string | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [themePref, , setThemePref] = useTheme();
   const [, setTick] = useState(0);
   // The library of things is shared by every map. The open editor keeps this
   // ref current (and saves it); without an open map the App saves it itself.
@@ -271,49 +305,96 @@ export default function App() {
   };
 
   const unsorted = (lib?.unsorted ?? []).map((id) => lib!.things[id]).filter(Boolean);
+  // maps in the sidebar, grouped by Atlas area
+  const mapGroups = useMemo(() => {
+    const groups: { id: string; name: string; maps: api.MapMeta[] }[] = [];
+    const filed = new Set<string>();
+    for (const a of lib?.areas ?? []) {
+      const ms = a.mapIds.map((id) => maps.find((m) => m.id === id)).filter((m): m is api.MapMeta => !!m);
+      ms.forEach((m) => filed.add(m.id));
+      if (ms.length) groups.push({ id: a.id, name: a.name, maps: ms });
+    }
+    const rest = maps.filter((m) => !filed.has(m.id));
+    if (rest.length) groups.push({ id: "-", name: lib?.areas?.length ? "Not in an area" : "Maps", maps: rest });
+    return groups;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maps, lib, lib?.areas]);
   const card = cardId && lib?.things[cardId];
+  const rediscoverProps = lib && {
+    lib,
+    maps,
+    whereIs,
+    pick: (n: number, exclude: Set<string>) => pickRediscover(libRef.current!, areaOf, n, exclude),
+    markShown: (ids: string[]) =>
+      mutateLib((l) => {
+        const now = nowIso();
+        for (const id of ids) if (l.things[id]) l.things[id].shownAt = now;
+      }),
+    onAction: (id: string, a: RediscoverAction) => {
+      if (a === "open") return openThing(id);
+      const patch = rediscoverPatch(a);
+      if (patch) mutateLib((l) => l.things[id] && applyPatch(l.things[id], patch));
+    },
+  };
 
   return (
     <div className="app">
       <aside className="sidebar">
+        <div className="brand">
+          <svg viewBox="0 0 100 100" aria-hidden>
+            <path d={COOKIE_LOGO} />
+          </svg>
+          MindMap
+        </div>
+        <button className="fab-extended" onClick={() => setCaptureOpen(true)} title="Quick capture into Unsorted">
+          <span className="ic">✎</span> Capture <kbd>⌘N</kbd>
+        </button>
         <nav className="side-nav">
-          <button className={view === "atlas" ? "on" : ""} onClick={() => goView("atlas")} title="⌘1">
-            Atlas <kbd>⌘1</kbd>
+          <button className={view === "atlas" ? "on" : ""} onClick={() => goView("atlas")}>
+            <span className="ic">◉</span> Atlas <kbd>⌘1</kbd>
           </button>
-          <button className={view === "rediscover" ? "on" : ""} onClick={() => goView("rediscover")} title="⌘2">
-            Rediscover <kbd>⌘2</kbd>
+          <button className={view === "rediscover" ? "on" : ""} onClick={() => goView("rediscover")}>
+            <span className="ic">✺</span> Rediscover <kbd>⌘2</kbd>
           </button>
           <button onClick={() => (editorApi.current?.flush().then(refreshPlaces), setSearchOpen(true))}>
-            Search <kbd>⌘K</kbd>
+            <span className="ic">⌕</span> Search <kbd>⌘K</kbd>
           </button>
-          <button onClick={() => setCaptureOpen(true)}>
-            + Capture <kbd>⌘N</kbd>
+          <button onClick={() => setTemplatesOpen(true)}>
+            <span className="ic">◈</span> Templates
           </button>
-          <button onClick={() => setTemplatesOpen(true)}>Templates</button>
         </nav>
-        <div className="side-head">
-          <strong>Maps</strong>
-          <button onClick={() => createMap()}>+ New</button>
-        </div>
-        <ul>
-          {maps.map((m) => (
-            <li key={m.id} className={view === "map" && m.id === world?.map.id ? "active" : ""}>
-              <span className="map-title" onClick={() => (view !== "map" || m.id !== world?.map.id) && open(m.id)}>
-                {m.title || "Untitled"}
-              </span>
-              <button className="del" title="Delete map" onClick={() => del(m)}>
-                ×
-              </button>
-            </li>
+        <div className="side-maps">
+          {mapGroups.map((g) => (
+            <section key={g.id}>
+              <div className="side-sec">{g.name}</div>
+              <ul>
+                {g.maps.map((m) => (
+                  <li key={m.id} className={view === "map" && m.id === world?.map.id ? "active" : ""}>
+                    <span className="map-title" onClick={() => (view !== "map" || m.id !== world?.map.id) && open(m.id)}>
+                      <svg className="map-shape" viewBox="0 0 100 100" aria-hidden>
+                        <path d={shapeFor(m.id)} />
+                      </svg>
+                      {m.title || "Untitled"}
+                    </span>
+                    <button className="del" title="Delete map" onClick={() => del(m)}>
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
-        <div className="side-head" id="unsorted">
-          <strong>Unsorted {unsorted.length > 0 && <small>{unsorted.length}</small>}</strong>
+          <button className="text-btn new-map" onClick={() => createMap()}>
+            + New map
+          </button>
         </div>
-        {unsorted.length === 0 ? (
-          <p className="muted small side-hint">Things you capture with ⌘N land here.</p>
-        ) : (
-          <>
+        <div className="unsorted-box" id="unsorted">
+          <div className="unsorted-head">
+            Unsorted <span className="count">{unsorted.length}</span>
+          </div>
+          {unsorted.length === 0 ? (
+            <p className="side-hint">Everything you capture with ⌘N lands here. Drag it onto a map later.</p>
+          ) : (
             <ul className="unsorted">
               {unsorted.map((t) => (
                 <li
@@ -330,9 +411,21 @@ export default function App() {
                 </li>
               ))}
             </ul>
-            {view === "map" && <p className="muted small side-hint">Drag one onto the map to place it.</p>}
-          </>
-        )}
+          )}
+        </div>
+        <div className="theme-switch" role="group" aria-label="Theme">
+          {(
+            [
+              ["light", "☀︎", "Light"],
+              ["system", "◐", "Follow the Mac"],
+              ["dark", "☾", "Dark"],
+            ] as const
+          ).map(([k, icon, label]) => (
+            <button key={k} className={themePref === k ? "on" : ""} title={label} onClick={() => setThemePref(k)}>
+              {icon}
+            </button>
+          ))}
+        </div>
       </aside>
       <main className="main">
         {error && <div className="error">{error}</div>}
@@ -350,14 +443,19 @@ export default function App() {
               refreshPlaces={refreshPlaces}
               openMap={(id) => open(id)}
               onCapture={() => setCaptureOpen(true)}
+              onSearch={() => (editorApi.current?.flush().then(refreshPlaces), setSearchOpen(true))}
               onManageTemplates={() => setTemplatesOpen(true)}
+              areaName={(lib && areaOfMap(lib, world.map.id)?.name) || ""}
             />
           </ReactFlowProvider>
         )}
-        {view === "atlas" && lib && (
+        {view === "atlas" && lib && rediscoverProps && (
           <Atlas
             areas={lib.areas ?? []}
             maps={maps}
+            lib={lib}
+            places={places}
+            rediscover={rediscoverProps}
             unsortedCount={unsorted.length}
             onOpenMap={(id) => open(id)}
             onNewMap={(areaId) => createMap("New map", areaId)}
@@ -365,24 +463,8 @@ export default function App() {
             onShowUnsorted={() => document.getElementById("unsorted")?.scrollIntoView({ behavior: "smooth" })}
           />
         )}
-        {view === "rediscover" && lib && (
-          <Rediscover
-            lib={lib}
-            maps={maps}
-            whereIs={whereIs}
-            pick={(n, exclude) => pickRediscover(libRef.current!, areaOf, n, exclude)}
-            markShown={(ids) =>
-              mutateLib((l) => {
-                const now = nowIso();
-                for (const id of ids) if (l.things[id]) l.things[id].shownAt = now;
-              })
-            }
-            onAction={(id, a) => {
-              if (a === "open") return openThing(id);
-              const patch = rediscoverPatch(a);
-              if (patch) mutateLib((l) => l.things[id] && applyPatch(l.things[id], patch));
-            }}
-          />
+        {view === "rediscover" && rediscoverProps && (
+          <Rediscover {...rediscoverProps} />
         )}
       </main>
       {captureOpen && <CaptureBox onAdd={doCapture} onClose={() => setCaptureOpen(false)} />}
@@ -442,6 +524,8 @@ function Editor({
   refreshPlaces,
   openMap,
   onManageTemplates,
+  onSearch,
+  areaName,
 }: {
   initial: World;
   /** on opening: select this thing, or place this thing on the map first */
@@ -456,6 +540,9 @@ function Editor({
   refreshPlaces: () => Promise<void>;
   openMap: (id: string) => void;
   onManageTemplates: () => void;
+  onSearch: () => void;
+  /** Atlas area this map is filed under ("" if none) */
+  areaName: string;
 }) {
   const [w, setDocState] = useState(initial);
   const doc = w.map; // the placements on this map (structure); things live in w.lib
@@ -501,6 +588,9 @@ function Editor({
   /** right-click menu: on a bubble (id) or on empty space (at) */
   const [menu, setMenu] = useState<{ x: number; y: number; id?: string; at?: Pt } | null>(null);
   const [dumpOpen, setDumpOpen] = useState(false);
+  /** the Details sheet (template, size, color, links, other maps) */
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState<{ x: number; y: number } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
 
@@ -631,7 +721,7 @@ function Editor({
       const tpl = templateOf(w.lib, t);
       const isRoot = id === viewRoot;
       const mods = t.kind ? [] : t.modules ?? [];
-      const open = expanded.has(id) && mods.length > 0;
+      const open = expanded.has(id) && !t.kind;
       const hidden = n.children.filter((c) => !positions.has(c));
       out.push({
         id,
@@ -686,8 +776,9 @@ function Editor({
           type: "default",
           selectable: false,
           style: {
-            stroke: "#7d879c",
-            strokeWidth: pid === viewRoot ? 3 : doc.nodes[id].children.length ? 2.2 : 1.5,
+            stroke: toneVars(colorOf(w.lib, thing(w, id)))["--line"],
+            strokeWidth: pid === viewRoot ? 4.5 : doc.nodes[id].children.length ? 3.5 : 3,
+            strokeLinecap: "round",
             opacity: faded(id),
           },
         });
@@ -707,11 +798,11 @@ function Editor({
         selectable: false,
         interactionWidth: 14,
         label: "×",
-        labelStyle: { fill: "#b5651d", fontWeight: 700, fontSize: 15, cursor: "pointer" },
-        labelBgStyle: { fill: "#fff3e3" },
-        labelBgPadding: [4, 1],
-        labelBgBorderRadius: 8,
-        style: { stroke: "#d0812b", strokeWidth: 2, strokeDasharray: "3 5", cursor: "pointer" },
+        labelStyle: { fill: "var(--on-surface-v)", fontWeight: 700, fontSize: 15, cursor: "pointer" },
+        labelBgStyle: { fill: "var(--surface-3)" },
+        labelBgPadding: [6, 2],
+        labelBgBorderRadius: 10,
+        style: { stroke: "var(--outline)", strokeWidth: 3, strokeDasharray: "0.5 9", strokeLinecap: "round", cursor: "pointer" },
       });
     }
     return out;
@@ -837,35 +928,54 @@ function Editor({
     },
     toggleExpand: (id) => {
       setSelectedId(id);
+      const opening = !expanded.has(id);
       setExpanded((s) => {
         const n = new Set(s);
         if (n.has(id)) n.delete(id);
         else n.add(id);
         return n;
       });
+      if (opening) window.setTimeout(() => revealCard(id), 60);
     },
-    updateModule: (id, moduleId, patch) =>
+    editThing: (id) => editThing(id),
+    addModule: (id, kind) =>
       update((d) => {
-        const m = th(d, id).modules?.find((x) => x.id === moduleId) as Record<string, unknown> | undefined;
-        if (!m) return;
-        for (const [k, v] of Object.entries(patch)) {
-          if (v === undefined) delete m[k];
-          else m[k] = v;
-        }
+        const t = th(d, id);
+        t.modules = [...(t.modules ?? []), starterModule(t, kind)];
         touch(d, id);
       }),
+    addChildOf: (id) => createAndEdit((d) => addChild(d, id)),
     toggleCollapse: (id) =>
       update((d) => void (d.map.nodes[id].collapsed = !d.map.nodes[id].collapsed)),
     toggleTag: (t) =>
       setActiveTags((a) => (a.includes(t) ? a.filter((x) => x !== t) : [...a, t])),
-    beginLinkDrag: (id, e) => {
+    beginLinkDrag: (id, el, clientX, clientY) => {
       const box = wrapRef.current?.getBoundingClientRect();
       if (!box) return;
-      const dot = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const dot = el.getBoundingClientRect();
       const from = { x: dot.left + dot.width / 2 - box.left, y: dot.top + dot.height / 2 - box.top };
-      setLinkDrag({ id, from, to: { x: e.clientX - box.left, y: e.clientY - box.top } });
+      setLinkDrag({ id, from, to: { x: clientX - box.left, y: clientY - box.top } });
       setSelectedId(id);
     },
+  };
+
+  /** Pan just enough that a bubble's open card is on screen (clear of the bottom toolbar). */
+  const revealCard = (id: string) => {
+    const box = wrapRef.current?.getBoundingClientRect();
+    const el = wrapRef.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+    if (!box || !el) return;
+    const r = el.getBoundingClientRect();
+    const stack = el.querySelector(".module-stack")?.getBoundingClientRect();
+    const bottom = Math.max(r.bottom, stack?.bottom ?? 0);
+    const right = Math.max(r.right, stack?.right ?? 0);
+    const margin = 110; // the floating toolbar
+    let dy = 0;
+    let dx = 0;
+    if (bottom > box.bottom - margin) dy = Math.max(box.bottom - margin - bottom, box.top + 90 - r.top);
+    if (right > box.right - 24) dx = Math.max(box.right - 24 - right, box.left + 24 - r.left);
+    if (!dx && !dy) return;
+    const v = rf.getViewport();
+    rf.setViewport({ x: v.x + dx, y: v.y + dy, zoom: v.zoom }, { duration: 300 });
   };
 
   /** Does this thing also sit on another map? (Then removing it here keeps it.) */
@@ -1008,7 +1118,10 @@ function Editor({
           if (n.children.length) ui.toggleCollapse(sel);
           break;
         case "m":
-          if (sel !== d.rootId && (thing(dw, sel).modules ?? []).length) ui.toggleExpand(sel);
+          if (sel !== d.rootId) ui.toggleExpand(sel);
+          break;
+        case "d":
+          setDetailsOpen((o) => !o);
           break;
         case "l":
           if (linkFrom) setLinkFrom(null);
@@ -1031,6 +1144,7 @@ function Editor({
           break;
         case "Escape":
           if (helpOpen) setHelpOpen(false);
+          else if (detailsOpen) setDetailsOpen(false);
           else if (linkFrom) setLinkFrom(null);
           else if (focusId) setFocusId(null);
           else if (activeTags.length) setActiveTags([]);
@@ -1254,108 +1368,71 @@ function Editor({
   // ---- render -----------------------------------------------------------
   const crumbs: { id: string; text: string }[] = [];
   for (let c: string | null = viewRoot; c; c = doc.nodes[c].parentId) crumbs.unshift({ id: c, text: thing(w, c).text });
+  const saveLabel = { saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes", error: "Save failed!" }[saveState];
 
   return (
     <UICtx.Provider value={ui}>
-      <div className="toolbar">
-        <div className="crumbs">
-          {crumbs.map((c, i) => (
-            <span key={c.id}>
-              {i > 0 && <span className="sep">›</span>}
-              <button
-                className={"crumb" + (c.id === viewRoot ? " current" : "")}
-                onClick={() => setFocusId(c.id === doc.rootId ? null : c.id)}
-              >
-                {c.text || "(empty)"}
-              </button>
-            </span>
-          ))}
-          {focusId && (
-            <button className="pill" onClick={() => setFocusId(null)}>
-              Exit focus (Esc)
-            </button>
-          )}
-        </div>
-        <div className="tools">
-          <button className="primary" onClick={addBubble} title="Add a bubble under the selected one (Tab). Right-click a bubble does the same.">
-            + Add bubble
-          </button>
-          <button
-            disabled={!hasFreePositions}
-            onClick={() => update((d) => clearPositions(d.map, viewRoot))}
-            title="Put every bubble back in the automatic layout (undo with ⌘Z)"
-          >
-            Tidy up
-          </button>
-          <button onClick={() => setDumpOpen(true)}>Brain dump (B)</button>
-          <button
-            disabled={selectedId === viewRoot && !focusId}
-            onClick={() => (selectedId !== viewRoot ? setFocusId(selectedId) : setFocusId(null))}
-          >
-            {selectedId !== viewRoot ? "Focus (F)" : "Unfocus"}
-          </button>
-          <button
-            disabled={!expanded.size}
-            onClick={() => setExpanded(new Set())}
-            title="Close every open module stack"
-          >
-            Close modules
-          </button>
-          <label className="chkbox">
-            <input type="checkbox" checked={hideArchived} onChange={(e) => setHideArchived(e.target.checked)} />
-            Hide archived
-          </label>
-          <button onClick={undo} disabled={!past.current.length} title="Undo (⌘Z)">
-            ↶
-          </button>
-          <button onClick={redo} disabled={!future.current.length} title="Redo (⇧⌘Z)">
-            ↷
-          </button>
-          <button onClick={() => setHelpOpen((h) => !h)}>? Keys</button>
-          <span className={"save " + saveState}>
-            {{ saved: "Saved", saving: "Saving…", unsaved: "Unsaved", error: "Save failed!" }[saveState]}
-          </span>
-        </div>
-      </div>
-      {allTags.length > 0 && (
-        <div className="tagbar">
-          <span className="label">Filter:</span>
-          {allTags.map(([t, c]) => (
-            <span key={t} className={"tag" + (activeTags.includes(t) ? " on" : "")}>
-              <span onClick={() => ui.toggleTag(t)}>
-                #{t} <small>{c}</small>
-              </span>
-              <button
-                className="tag-x"
-                title={`Remove #${t} from every bubble`}
-                onClick={() => {
-                  if (!confirm(`Remove #${t} from ${c} bubble(s)? (Undo with ⌘Z)`)) return;
-                  update((d) => dropTag(d, t));
-                  setActiveTags((a) => a.filter((x) => x !== t));
-                }}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          {activeTags.length > 0 && (
-            <button className="pill" onClick={() => setActiveTags([])}>
-              Clear
-            </button>
-          )}
-          <label className="chkbox hide-tags">
-            <input type="checkbox" checked={hideTags} onChange={(e) => setHideTags(e.target.checked)} />
-            Hide tags on bubbles
-          </label>
-        </div>
-      )}
-      {linkFrom && doc.nodes[linkFrom] && (
-        <div className="linkbar">
-          Click another bubble to link it with <b>{thing(w, linkFrom).text || "(empty)"}</b> (clicking an
-          already linked bubble unlinks it). <button onClick={() => setLinkFrom(null)}>Cancel (Esc)</button>
-        </div>
-      )}
       <div className="work">
+        <header className="topbar">
+          <div className="crumbs">
+            {crumbs.map((c, i) => (
+              <span key={c.id} className="crumb-wrap">
+                {i > 0 && <span className="sep">›</span>}
+                <button
+                  className={"crumb" + (c.id === viewRoot ? " current" : "")}
+                  onClick={() => setFocusId(c.id === doc.rootId ? null : c.id)}
+                >
+                  {c.text || "(empty)"}
+                </button>
+              </span>
+            ))}
+            {areaName && !focusId && <span className="area-chip">{areaName}</span>}
+            {focusId && (
+              <button className="chip-btn" onClick={() => setFocusId(null)}>
+                Exit focus (Esc)
+              </button>
+            )}
+          </div>
+          <button className="search-pill" onClick={onSearch}>
+            <span>⌕</span> Search & commands <kbd>⌘K</kbd>
+          </button>
+          <span className={"save-badge " + saveState} title={saveLabel}>
+            {saveState === "error" ? "!" : saveState === "saved" ? "✓" : "…"}
+          </span>
+        </header>
+        {allTags.length > 0 && (
+          <div className="tagbar">
+            {allTags.map(([t, c]) => (
+              <span key={t} className={"filter-chip" + (activeTags.includes(t) ? " on" : "")}>
+                <span onClick={() => ui.toggleTag(t)}>
+                  #{t} <small>{c}</small>
+                </span>
+                <button
+                  className="tag-x"
+                  title={`Remove #${t} from every bubble`}
+                  onClick={() => {
+                    if (!confirm(`Remove #${t} from ${c} bubble(s)? (Undo with ⌘Z)`)) return;
+                    update((d) => dropTag(d, t));
+                    setActiveTags((a) => a.filter((x) => x !== t));
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            {activeTags.length > 0 && (
+              <button className="chip-btn" onClick={() => setActiveTags([])}>
+                Clear
+              </button>
+            )}
+          </div>
+        )}
+        {linkFrom && doc.nodes[linkFrom] && (
+          <div className="snackbar">
+            Click another bubble to link it with <b>{thing(w, linkFrom).text || "(empty)"}</b>. Clicking a linked one unlinks it.
+            <button onClick={() => setLinkFrom(null)}>Cancel</button>
+          </div>
+        )}
       <div
         className="canvas"
         ref={wrapRef}
@@ -1404,8 +1481,8 @@ function Editor({
           maxZoom={2}
           proOptions={{ hideAttribution: true }}
         >
-          <Background gap={24} />
-          <Controls showInteractive={false} />
+          <Background gap={26} size={1.6} color="var(--dot)" />
+          <Controls showInteractive={false} position="bottom-left" />
         </ReactFlow>
         {menu && (
           <ContextMenu
@@ -1416,6 +1493,10 @@ function Editor({
               menu.id && doc.nodes[menu.id]
                 ? [
                     { label: "Create bubble under it", run: () => createAndEdit((d) => addChild(d, menu.id!)) },
+                    ...(menu.id !== doc.rootId
+                      ? [{ label: expanded.has(menu.id) ? "Close card" : "Open card", run: () => ui.toggleExpand(menu.id!) }]
+                      : []),
+                    { label: "Details…", run: () => (setSelectedId(menu.id!), setDetailsOpen(true)) },
                     ...(menu.id !== viewRoot
                       ? [
                           { label: "Create bubble next to it", run: () => createAndEdit((d) => addSibling(d, menu.id!)) },
@@ -1439,28 +1520,84 @@ function Editor({
           </svg>
         )}
       </div>
-      {doc.nodes[selectedId] && (
-        <Panel
-          key={selectedId}
-          w={w}
-          id={selectedId}
-          isRoot={selectedId === doc.rootId}
-          links={links}
-          edit={editThing(selectedId)}
-          onManageTemplates={onManageTemplates}
-          maps={maps}
-          placedOn={places[doc.nodes[selectedId].thingId] ?? []}
-          onShowIn={showIn}
-          onOpenMap={async (mapId) => {
-            await flush();
-            openMap(mapId);
-          }}
-          setField={setField}
-          onLink={() => startLink(selectedId)}
-          onUnlink={(other) => update((d) => toggleLink(d, selectedId, other))}
-          onGo={reveal}
-        />
-      )}
+        <div className="dock">
+          <div className="toolbar-float">
+            <button
+              className={focusId ? "on" : ""}
+              disabled={selectedId === viewRoot && !focusId}
+              onClick={() => (selectedId !== viewRoot ? setFocusId(selectedId) : setFocusId(null))}
+              title="Show only the selected bubble and what hangs under it"
+            >
+              {selectedId !== viewRoot || !focusId ? "Focus" : "Unfocus"} <kbd>F</kbd>
+            </button>
+            <button onClick={() => setDumpOpen(true)} title="Many thoughts at once, one per line">
+              Brain dump <kbd>B</kbd>
+            </button>
+            <button
+              className={detailsOpen ? "on" : ""}
+              onClick={() => setDetailsOpen((o) => !o)}
+              title="Template, size, color, links and other maps of the selected bubble"
+            >
+              Details <kbd>D</kbd>
+            </button>
+            <button
+              title="More"
+              onClick={(e) => {
+                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                setMoreOpen(moreOpen ? null : { x: r.left, y: r.top });
+              }}
+            >
+              ⋯
+            </button>
+          </div>
+          <button className="fab" onClick={addBubble} title="New bubble under the selected one (Tab)">
+            +
+          </button>
+        </div>
+        {moreOpen && (
+          <ContextMenu
+            x={moreOpen.x}
+            y={moreOpen.y}
+            above
+            onClose={() => setMoreOpen(null)}
+            items={[
+              { label: "Undo  ⌘Z", run: undo, disabled: !past.current.length },
+              { label: "Redo  ⇧⌘Z", run: redo, disabled: !future.current.length },
+              {
+                label: "Tidy up (automatic layout)",
+                run: () => update((d) => clearPositions(d.map, viewRoot)),
+                disabled: !hasFreePositions,
+              },
+              { label: "Close every open card", run: () => setExpanded(new Set()), disabled: !expanded.size },
+              { label: (hideArchived ? "✓ " : "") + "Hide archived", run: () => setHideArchived(!hideArchived) },
+              ...(allTags.length ? [{ label: (hideTags ? "✓ " : "") + "Hide #tags on bubbles", run: () => setHideTags(!hideTags) }] : []),
+              { label: "Keyboard shortcuts  ?", run: () => setHelpOpen(true) },
+            ]}
+          />
+        )}
+        {detailsOpen && doc.nodes[selectedId] && (
+          <Panel
+            key={selectedId}
+            w={w}
+            id={selectedId}
+            isRoot={selectedId === doc.rootId}
+            links={links}
+            edit={editThing(selectedId)}
+            onManageTemplates={onManageTemplates}
+            maps={maps}
+            placedOn={places[doc.nodes[selectedId].thingId] ?? []}
+            onShowIn={showIn}
+            onOpenMap={async (mapId) => {
+              await flush();
+              openMap(mapId);
+            }}
+            setField={setField}
+            onLink={() => startLink(selectedId)}
+            onUnlink={(other) => update((d) => toggleLink(d, selectedId, other))}
+            onGo={reveal}
+            onClose={() => setDetailsOpen(false)}
+          />
+        )}
       </div>
       {dumpOpen && (
         <BrainDump
@@ -1528,15 +1665,16 @@ function BrainDump({
 
 function Help({ onClose }: { onClose: () => void }) {
   const rows: [string, string][] = [
-    ["+ Add bubble / Tab", "New bubble under the selected one"],
+    ["+ button (bottom right) / Tab", "New bubble under the selected one"],
+    ["Click the + beside a bubble", "New bubble under that one"],
+    ["Drag the + beside a bubble onto another", "Link / unlink them (dotted line)"],
     ["Right-click a bubble", "Menu: create a bubble under / next to it, or delete it"],
     ["Double-click empty space (or right-click it)", "New bubble right there"],
     ["Drag a bubble to empty space", "It stays where you drop it (what hangs under it comes along)"],
     ["Drag a bubble onto another", "Move it under that bubble"],
     ["Drag from Unsorted (left) onto the map", "Place a captured thing on this map"],
-    ["Drag the small dot under a bubble onto another", "Link / unlink them (dotted line)"],
     ["Click the × on a dotted line", "Unlink"],
-    ["Tidy up", "Put everything back in the automatic layout"],
+    ["⋯ → Tidy up", "Put everything back in the automatic layout"],
     ["Tab", "New child"],
     ["Enter", "New sibling"],
     ["E or F2 / double-click", "Edit text"],
@@ -1545,7 +1683,8 @@ function Help({ onClose }: { onClose: () => void }) {
     ["Arrow keys", "Move around"],
     ["Alt + ↑ / ↓", "Reorder among siblings"],
     ["Space", "Collapse / expand"],
-    ["M or the ⌄ on a bubble", "Open / close its modules"],
+    ["M or the ⌄ on a bubble", "Open / close its card: edit its modules right there"],
+    ["D", "Details: template, size, color, links, other maps"],
     ["P", "Status: Paused / In progress"],
     ["L, then click a bubble", "Link / unlink two bubbles (dotted line)"],
     ["⌘N (or I)", "Quick capture into Unsorted"],
@@ -1555,7 +1694,7 @@ function Help({ onClose }: { onClose: () => void }) {
     ["Esc", "Leave focus / clear tag filter"],
     ["B", "Brain dump under the selected node"],
     ["⌘Z / ⇧⌘Z", "Undo / redo"],
-    ["Side panel", "Template, size, color, modules (★ = shown on the closed bubble), links, other maps"],
+    ["★ on a module", "Show it on the closed bubble"],
     ["Write #tag in text", "Tag it, then filter from the bar"],
   ];
   return (
@@ -1605,6 +1744,7 @@ function Panel({
   placedOn,
   onShowIn,
   onOpenMap,
+  onClose,
 }: {
   w: World;
   id: string;
@@ -1621,6 +1761,7 @@ function Panel({
   placedOn: string[];
   onShowIn: (mapId: string) => void;
   onOpenMap: (mapId: string) => void;
+  onClose: () => void;
 }) {
   const doc = w.map;
   const n = doc.nodes[id];
@@ -1638,8 +1779,13 @@ function Panel({
   const notOnMaps = otherMaps.filter((m) => !placedOn.includes(m.id));
 
   return (
-    <aside className="panel">
-      <div className="panel-title">{t.text || "(empty)"}</div>
+    <aside className="panel sheet" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div className="sheet-head">
+        <div className="panel-title">{t.text || "(empty)"}</div>
+        <button className="icon-btn" title="Close (D or Esc)" onClick={onClose}>
+          ×
+        </button>
+      </div>
       {special ? (
         <>
           <div className="row-label">Notes</div>
@@ -1653,7 +1799,8 @@ function Panel({
         </>
       ) : (
         <>
-          <ThingEditor t={t} lib={w.lib} edit={edit} onManageTemplates={onManageTemplates} />
+          <ThingEditor t={t} lib={w.lib} edit={edit} onManageTemplates={onManageTemplates} showModules={false} />
+          <div className="muted small">Modules live in the bubble's own card: press M or the ⌄ on the bubble.</div>
           <label className="chkbox archive-box" title="Archived bubbles fade, and “Hide archived” hides them">
             <input
               type="checkbox"
@@ -1681,7 +1828,9 @@ function Panel({
               </li>
             ))}
           </ul>
-          <button onClick={onLink}>Link to another bubble (L)</button>
+          <button className="tonal" onClick={onLink}>
+            Link to another bubble (L)
+          </button>
         </>
       )}
 
@@ -1738,11 +1887,14 @@ function ContextMenu({
   y,
   items,
   onClose,
+  above,
 }: {
   x: number;
   y: number;
-  items: { label: string; run: () => void; danger?: boolean }[];
+  items: { label: string; run: () => void; danger?: boolean; disabled?: boolean }[];
   onClose: () => void;
+  /** open upwards from (x, y), for menus at the bottom of the window */
+  above?: boolean;
 }) {
   useEffect(() => {
     const close = (e: MouseEvent) => {
@@ -1756,11 +1908,16 @@ function ContextMenu({
     };
   }, [onClose]);
   return (
-    <ul className="ctx-menu" style={{ left: x, top: y }} onContextMenu={(e) => e.preventDefault()}>
+    <ul
+      className="ctx-menu"
+      style={above ? { left: x, bottom: window.innerHeight - y + 8 } : { left: x, top: y }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       {items.map((it) => (
         <li key={it.label}>
           <button
             className={it.danger ? "danger" : ""}
+            disabled={it.disabled}
             onClick={() => {
               onClose();
               it.run();

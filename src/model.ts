@@ -111,20 +111,26 @@ export type MapDoc = {
 /** One map plus the shared library: everything the editor works on. */
 export type World = { map: MapDoc; lib: Library };
 
-export const COLORS: Record<string, { bg: string; border: string }> = {
-  yellow: { bg: "#fff6c9", border: "#e3c84a" },
-  green: { bg: "#ddf5df", border: "#6cbf74" },
-  blue: { bg: "#dde9ff", border: "#6f95e8" },
-  purple: { bg: "#ece0fb", border: "#a07cd8" },
-  pink: { bg: "#fde0ec", border: "#e07aa5" },
-  orange: { bg: "#ffe5cf", border: "#e89a55" },
-  gray: { bg: "#ececec", border: "#a8a8a8" },
+/**
+ * Bubble tones (keys are stored in the data). The real colors live in
+ * styles.css as --c-<key> (card), --c-<key>-on (text), --c-<key>-v (accent)
+ * and --c-<key>-line (connecting line), per light/dark theme.
+ */
+export const COLOR_KEYS = ["blue", "green", "yellow", "orange", "pink", "purple", "gray"] as const;
+export const DEFAULT_TONE = "blue";
+export const COLORS: Record<string, { bg: string; border: string }> = Object.fromEntries(
+  COLOR_KEYS.map((k) => [k, { bg: `var(--c-${k})`, border: `var(--c-${k}-v)` }]),
+);
+/** CSS variables that paint a bubble (or anything else) in one tone. */
+export const toneVars = (key?: string): Record<string, string> => {
+  const k = key && COLORS[key] ? key : DEFAULT_TONE;
+  return { "--bg": `var(--c-${k})`, "--on": `var(--c-${k}-on)`, "--v": `var(--c-${k}-v)`, "--line": `var(--c-${k}-line)` };
 };
 
 export const SIZES: { key: Size; label: string; w: number; font: number; chars: number }[] = [
-  { key: "s", label: "S", w: 160, font: 12, chars: 19 },
-  { key: "m", label: "M", w: 220, font: 14, chars: 26 },
-  { key: "l", label: "L", w: 300, font: 16, chars: 31 },
+  { key: "s", label: "S", w: 170, font: 14, chars: 16 },
+  { key: "m", label: "M", w: 230, font: 17, chars: 19 },
+  { key: "l", label: "L", w: 310, font: 21, chars: 22 },
 ];
 export const sizeInfo = (s?: Size) => SIZES.find((x) => x.key === (s ?? "m")) ?? SIZES[1];
 
@@ -625,16 +631,23 @@ export function brainDump(w: World, parentId: string, raw: string): number {
 
 // ---- Layout -------------------------------------------------------------
 
-export const NODE_W = 220;
-const COL_GAP = 70;
-const ROW_GAP = 14;
+export const NODE_W = 230;
+const COL_GAP = 96;
+const ROW_GAP = 20;
 /** Width and (estimated) height of a bubble: its size, its text and its miniature module. */
 export function bubbleBox(t: Thing): { w: number; h: number } {
-  const si = t.kind ? sizeInfo() : sizeInfo(t.size);
-  const lines = Math.max(1, Math.ceil((t.text.length || 1) / si.chars));
-  const line = Math.round(si.font * 1.35);
-  const mini = !t.kind && pinnedModule(t) ? 24 : 0;
-  return { w: si.w, h: 19 + line * lines + mini };
+  const len = t.text.length || 1;
+  if (t.kind) {
+    // map title: the round "cookie" at the root
+    const lines = Math.max(1, Math.ceil(len / 16));
+    return { w: Math.min(300, Math.max(150, len * 12 + 80)), h: Math.max(140, 76 + lines * 27) };
+  }
+  const si = sizeInfo(t.size);
+  const lines = Math.max(1, Math.ceil(len / si.chars));
+  const line = Math.round(si.font * 1.25);
+  const label = t.templateId ? 20 : 0;
+  const mini = pinnedModule(t) ? 30 : 0;
+  return { w: si.w, h: 30 + label + line * lines + mini };
 }
 
 /** Left-to-right tidy tree layout of the visible part of the map. */
