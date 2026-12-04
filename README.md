@@ -136,3 +136,11 @@ dependency-free Node server (`server/server.mjs`) that only listens on
 - **More room for the map**: the title, search and save state float at the top; a floating toolbar (Focus, Brain dump, Details, ⋯) and the **+** button float at the bottom. Undo/redo, Tidy up, Hide archived, Hide #tags and the shortcuts moved into ⋯.
 - **One + beside each bubble** replaces the orange link dot: click it for a new bubble under that one, or drag it onto another bubble to link (or unlink) them.
 - **Atlas is the home screen**: a greeting, a big Rediscover card (Open / Still want it / Not now; ⋯ for Show less often, Never suggest, Archive) and the areas as colored tiles. The sidebar groups maps by area.
+
+## v0.8: motion pass
+
+One motion vocabulary (tokens `--spring*`, `--ease-*`, `--dur-*` in `styles.css`, helpers in `src/motion.ts`):
+screens rise in, bubbles glide to new places (collapse, tidy up, re-parent) and new ones grow out of their parent,
+cards open with a spring and close fast, the Details sheet slides in once and swaps content in place,
+buttons squash on press, and the theme switch is a circular reveal. Everything turns off under
+"Reduce motion" in macOS.
