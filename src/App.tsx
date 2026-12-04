@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { DUR, reducedMotion, revealFrom, spring, usePresence } from "./motion";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -66,7 +68,7 @@ const HIDE_TAGS_KEY = "mindmap:hideTags";
 const THEME_KEY = "mindmap:theme";
 export type ThemePref = "system" | "light" | "dark";
 /** Light / dark / follow the Mac, remembered on this Mac. */
-function useTheme(): [ThemePref, "light" | "dark", (p: ThemePref) => void] {
+function useTheme(): [ThemePref, "light" | "dark", (p: ThemePref, from?: { x: number; y: number }) => void] {
   const [pref, setPref] = useState<ThemePref>(() => {
     try {
       const v = localStorage.getItem(THEME_KEY);
@@ -86,8 +88,14 @@ function useTheme(): [ThemePref, "light" | "dark", (p: ThemePref) => void] {
   useEffect(() => {
     document.documentElement.dataset.theme = resolved;
   }, [resolved]);
-  const set = (p: ThemePref) => {
-    setPref(p);
+  const set = (p: ThemePref, from?: { x: number; y: number }) => {
+    const apply = () => {
+      flushSync(() => setPref(p));
+      document.documentElement.dataset.theme = p === "system" ? (mq.matches ? "dark" : "light") : p;
+    };
+    const next = p === "system" ? (mq.matches ? "dark" : "light") : p;
+    if (from && next !== resolved) revealFrom(from.x, from.y, apply);
+    else setPref(p);
     try {
       localStorage.setItem(THEME_KEY, p);
     } catch {}
@@ -421,7 +429,7 @@ export default function App() {
               ["dark", "☾", "Dark"],
             ] as const
           ).map(([k, icon, label]) => (
-            <button key={k} className={themePref === k ? "on" : ""} title={label} onClick={() => setThemePref(k)}>
+            <button key={k} className={themePref === k ? "on" : ""} title={label} onClick={(e) => setThemePref(k, { x: e.clientX, y: e.clientY })}>
               {icon}
             </button>
           ))}
@@ -430,7 +438,8 @@ export default function App() {
       <main className="main">
         {error && <div className="error">{error}</div>}
         {view === "map" && world && (
-          <ReactFlowProvider key={world.map.id}>
+          <div className="screen" key={"map:" + world.map.id}>
+          <ReactFlowProvider>
             <Editor
               initial={world}
               action={action}
@@ -448,8 +457,10 @@ export default function App() {
               areaName={(lib && areaOfMap(lib, world.map.id)?.name) || ""}
             />
           </ReactFlowProvider>
+          </div>
         )}
         {view === "atlas" && lib && rediscoverProps && (
+          <div className="screen" key="atlas">
           <Atlas
             areas={lib.areas ?? []}
             maps={maps}
@@ -462,9 +473,12 @@ export default function App() {
             setAreas={(fn) => mutateLib((l) => fn(ensureAreas(l)))}
             onShowUnsorted={() => document.getElementById("unsorted")?.scrollIntoView({ behavior: "smooth" })}
           />
+          </div>
         )}
         {view === "rediscover" && rediscoverProps && (
-          <Rediscover {...rediscoverProps} />
+          <div className="screen" key="rediscover">
+            <Rediscover {...rediscoverProps} />
+          </div>
         )}
       </main>
       {captureOpen && <CaptureBox onAdd={doCapture} onClose={() => setCaptureOpen(false)} />}
@@ -590,6 +604,7 @@ function Editor({
   const [dumpOpen, setDumpOpen] = useState(false);
   /** the Details sheet (template, size, color, links, other maps) */
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const details = usePresence(detailsOpen, DUR.exit);
   const [moreOpen, setMoreOpen] = useState<{ x: number; y: number } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
@@ -709,6 +724,8 @@ function Editor({
 
   const [nodes, setNodes, onNodesChange] = useNodesState<MindFlowNode>([]);
   const [syncTick, setSyncTick] = useState(0);
+  const tweenRef = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(tweenRef.current), []);
   useEffect(() => {
     const out: MindFlowNode[] = [];
     const linkCounts = new Map<string, number>();
@@ -753,7 +770,42 @@ function Editor({
         },
       });
     }
-    setNodes(out);
+    // glide bubbles from where they are now to their new place; new ones grow out of their parent
+    const before = new Map(rf.getNodes().map((nd) => [nd.id, nd.position]));
+    const from = new Map<string, { x: number; y: number }>();
+    let moves = false;
+    if (before.size && !reducedMotion()) {
+      for (const nd of out) {
+        let p = before.get(nd.id);
+        if (!p) {
+          for (let c = doc.nodes[nd.id]?.parentId; c && !p; c = doc.nodes[c]?.parentId) p = before.get(c);
+        }
+        if (p && (Math.abs(p.x - nd.position.x) > 1 || Math.abs(p.y - nd.position.y) > 1)) {
+          from.set(nd.id, p);
+          moves = true;
+        }
+      }
+    }
+    cancelAnimationFrame(tweenRef.current);
+    if (!moves) {
+      setNodes(out);
+      return;
+    }
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / DUR.default);
+      const e = spring(k);
+      setNodes(
+        out.map((nd) => {
+          const f = from.get(nd.id);
+          if (!f || k >= 1) return nd;
+          return { ...nd, position: { x: f.x + (nd.position.x - f.x) * e, y: f.y + (nd.position.y - f.y) * e } };
+        }),
+      );
+      if (k < 1) tweenRef.current = requestAnimationFrame(step);
+    };
+    tweenRef.current = requestAnimationFrame(step);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positions, w, doc, links, viewRoot, setNodes, syncTick, expanded]);
 
   const edges: Edge[] = useMemo(() => {
@@ -1576,7 +1628,8 @@ function Editor({
             ]}
           />
         )}
-        {detailsOpen && doc.nodes[selectedId] && (
+        {details.mounted && doc.nodes[selectedId] && (
+          <div className={"sheet-host" + (details.leaving ? " leaving" : "")}>
           <Panel
             key={selectedId}
             w={w}
@@ -1598,6 +1651,7 @@ function Editor({
             onGo={reveal}
             onClose={() => setDetailsOpen(false)}
           />
+          </div>
         )}
       </div>
       {dumpOpen && (

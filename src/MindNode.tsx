@@ -2,6 +2,7 @@ import { createContext, memo, useContext, useEffect, useRef, useState } from "re
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { sizeInfo, splitTags, stripTags, toneVars, type Module, type Size, type StatusValue } from "./model";
 import { AddModule, ModuleEditor, ModuleMini, type EditThing } from "./modules";
+import { usePresence } from "./motion";
 
 export type MindNodeData = {
   text: string;
@@ -162,6 +163,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
   const selected = ui.selectedId === id;
   const editing = ui.editingId === id;
   const si = sizeInfo(data.isRoot ? undefined : data.size);
+  const stack = usePresence(data.expanded);
   const cls = [
     "mind-node",
     "size-" + si.key,
@@ -229,7 +231,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
             ui.toggleExpand(id);
           }}
         >
-          {data.expanded ? "⌃" : data.modules.length ? "⌄" : "＋"}
+          <span className="g">{data.expanded || data.modules.length ? "⌄" : "＋"}</span>
         </button>
       )}
       {data.hasKids && (
@@ -245,9 +247,9 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
         </button>
       )}
       {!editing && <PlusHandle id={id} />}
-      {data.expanded && (
+      {stack.mounted && (
         <div
-          className="module-stack nodrag nopan nowheel"
+          className={"module-stack nodrag nopan nowheel" + (stack.leaving ? " leaving" : "")}
           style={{ minWidth: Math.max(si.w, 290) }}
           onDoubleClick={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
