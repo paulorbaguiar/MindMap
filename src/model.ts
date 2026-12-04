@@ -638,9 +638,9 @@ const ROW_GAP = 20;
 export function bubbleBox(t: Thing): { w: number; h: number } {
   const len = t.text.length || 1;
   if (t.kind) {
-    // map title: the round "cookie" at the root
-    const lines = Math.max(1, Math.ceil(len / 16));
-    return { w: Math.min(300, Math.max(150, len * 12 + 80)), h: Math.max(140, 76 + lines * 27) };
+    // map title: a big card in the primary color
+    const lines = Math.max(1, Math.ceil(len / 15));
+    return { w: Math.min(320, Math.max(180, len * 14 + 64)), h: 58 + lines * 30 };
   }
   const si = sizeInfo(t.size);
   const lines = Math.max(1, Math.ceil(len / si.chars));

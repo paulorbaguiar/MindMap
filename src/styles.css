@@ -420,3 +420,27 @@ ul.unsorted li:hover { background: var(--secondary-c); color: var(--on-secondary
 /* the card opener: bigger and always findable */
 .mind-node .chevron { width: 30px; height: 30px; right: 8px; bottom: 7px; opacity: 0.55; }
 .mind-node:hover .chevron, .mind-node.selected .chevron, .mind-node.expanded .chevron { opacity: 1; }
+
+/* ---------------------------------------------------------------- v0.7.2
+   The map title is a big card in the primary color, like the other bubbles
+   (the stretched "cookie" is gone). */
+.mind-node.root {
+  background: var(--root); color: var(--on-root); display: flex; place-items: initial;
+  min-width: 180px; min-height: 0; max-width: 320px; padding: 22px 28px; border-radius: 32px;
+  text-align: left; font-size: 24px; font-weight: 850; font-variation-settings: "wdth" 120; letter-spacing: -0.015em; line-height: 1.15;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--root) 35%, transparent);
+  outline: 3px solid transparent; outline-offset: 4px;
+}
+.mind-node.root:hover { box-shadow: 0 12px 32px color-mix(in srgb, var(--root) 45%, transparent); }
+.mind-node.root.selected { outline-color: var(--primary); }
+.mind-node.root .body { padding: 0; align-items: stretch; }
+.mind-node.root .edit { text-align: left; min-width: 120px; }
+.mind-node.root .edit::placeholder { color: rgba(255, 255, 255, 0.6); }
+
+/* the open card scrolls inside its rounded shape */
+.mind-node .module-stack { overflow: hidden; max-height: none; padding: 0; }
+.stack-scroll { max-height: 64vh; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; border-radius: inherit; }
+.stack-scroll::-webkit-scrollbar { width: 10px; }
+.stack-scroll::-webkit-scrollbar-track { background: transparent; margin: 22px 0; }
+.stack-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--v) 40%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+.mind-node.root .plus { right: -62px; }

@@ -12,7 +12,6 @@ export function cookie(n: number, amp: number, r = 47 - amp): string {
   return d + "Z";
 }
 
-export const COOKIE_ROOT = cookie(9, 3.6);
 export const COOKIE_LOGO = cookie(8, 4.5);
 /** a few different shapes, so each map gets its own */
 export const MAP_SHAPES = [cookie(9, 4), cookie(6, 6), cookie(5, 7), cookie(10, 3.5), cookie(7, 5), cookie(12, 3)];
