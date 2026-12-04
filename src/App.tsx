@@ -17,7 +17,8 @@ import {
   addSibling,
   brainDump,
   clone,
-  COLORS,
+  bubbleBox,
+  colorOf,
   countDescendants,
   dropTag,
   areaOfMap,
@@ -28,18 +29,17 @@ import {
   nowIso,
   pickRediscover,
   placeThing,
-  LIFECYCLES,
-  lifecycleOf,
+  isArchived,
   mapLinks,
   normalize,
-  SHAPES,
+  pinnedModule,
+  setStatus,
+  statusOf,
+  templateOf,
   th,
   thing,
   toggleLink,
   touch,
-  TYPES,
-  typeInfo,
-  estHeight,
   isWithin,
   place,
   clearPositions,
@@ -54,13 +54,13 @@ import {
   type Thing,
   type World,
 } from "./model";
+import { SavedText, TemplateManager, ThingEditor, type EditThing } from "./modules";
 import { MindNode, UICtx, type MindFlowNode, type UIState } from "./MindNode";
 import { Atlas, CaptureBox, Rediscover, rediscoverPatch, SearchBox, ThingCard } from "./Views";
 
 const nodeTypes = { mind: MindNode };
 const LAST_KEY = "mindmap:lastMap";
 const HIDE_TAGS_KEY = "mindmap:hideTags";
-const SHOW_ACTIONS_KEY = "mindmap:showActions";
 const readFlag = (key: string) => {
   try {
     return localStorage.getItem(key) === "1";
@@ -76,11 +76,14 @@ const writeFlag = (key: string, v: boolean) => {
 const DAY = 86400000;
 
 type Pt = { x: number; y: number };
+type Box = { w: number; h: number };
 /** Which sides of two bubbles a connecting line should leave from / arrive at. */
-function sides(a: Pt, ah: number, b: Pt, bh: number): [string, string] {
-  const dx = b.x - a.x;
+function sides(a: Pt, ab: Box, b: Pt, bb: Box): [string, string] {
+  const ah = ab.h;
+  const bh = bb.h;
+  const dx = b.x + bb.w / 2 - (a.x + ab.w / 2);
   const dy = b.y + bh / 2 - (a.y + ah / 2);
-  const hGap = Math.abs(dx) - NODE_W; // empty space between them side by side
+  const hGap = Math.abs(dx) - (ab.w + bb.w) / 2; // empty space between them side by side
   const vGap = Math.abs(dy) - (ah + bh) / 2; // and stacked
   if (hGap >= 40 || hGap > vGap) return dx > 0 ? ["s-r", "t-l"] : ["s-l", "t-r"];
   return dy > 0 ? ["s-b", "t-t"] : ["s-t", "t-b"];
@@ -116,6 +119,7 @@ export default function App() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [cardId, setCardId] = useState<string | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [, setTick] = useState(0);
   // The library of things is shared by every map. The open editor keeps this
   // ref current (and saves it); without an open map the App saves it itself.
@@ -285,6 +289,7 @@ export default function App() {
           <button onClick={() => setCaptureOpen(true)}>
             + Capture <kbd>⌘N</kbd>
           </button>
+          <button onClick={() => setTemplatesOpen(true)}>Templates</button>
         </nav>
         <div className="side-head">
           <strong>Maps</strong>
@@ -345,6 +350,7 @@ export default function App() {
               refreshPlaces={refreshPlaces}
               openMap={(id) => open(id)}
               onCapture={() => setCaptureOpen(true)}
+              onManageTemplates={() => setTemplatesOpen(true)}
             />
           </ReactFlowProvider>
         )}
@@ -383,6 +389,7 @@ export default function App() {
       {searchOpen && lib && (
         <SearchBox lib={lib} maps={maps} whereIs={whereIs} onPick={openThing} onClose={() => setSearchOpen(false)} />
       )}
+      {templatesOpen && lib && <TemplateManager lib={lib} mutate={mutateLib} onClose={() => setTemplatesOpen(false)} />}
       {card && lib && (
         <ThingCard
           key={card.id}
@@ -390,14 +397,15 @@ export default function App() {
           lib={lib}
           maps={maps}
           mapIds={whereIs(card.id)}
-          onChange={(patch) =>
+          edit={(fn) =>
             mutateLib((l) => {
               const t = l.things[card.id];
               if (!t) return;
-              applyPatch(t, patch);
+              fn(t, l);
               t.touchedAt = nowIso();
             })
           }
+          onManageTemplates={() => setTemplatesOpen(true)}
           onOpenOn={(mapId) => {
             setCardId(null);
             open(mapId, { select: card.id });
@@ -433,6 +441,7 @@ function Editor({
   places,
   refreshPlaces,
   openMap,
+  onManageTemplates,
 }: {
   initial: World;
   /** on opening: select this thing, or place this thing on the map first */
@@ -446,6 +455,7 @@ function Editor({
   places: api.Places;
   refreshPlaces: () => Promise<void>;
   openMap: (id: string) => void;
+  onManageTemplates: () => void;
 }) {
   const [w, setDocState] = useState(initial);
   const doc = w.map; // the placements on this map (structure); things live in w.lib
@@ -477,20 +487,14 @@ function Editor({
   const dropRef = useRef<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [activeTags, setActiveTags] = useState<string[]>([]);
-  const [hideDone, setHideDone] = useState(false);
   const [hideArchived, setHideArchived] = useState(false);
   const [hideTags, setHideTagsState] = useState(() => readFlag(HIDE_TAGS_KEY));
   const setHideTags = (v: boolean) => {
     setHideTagsState(v);
     writeFlag(HIDE_TAGS_KEY, v);
   };
-  // the optional action layer (checkboxes, done): off unless switched on
-  const [showActions, setShowActionsState] = useState(() => readFlag(SHOW_ACTIONS_KEY));
-  const setShowActions = (v: boolean) => {
-    setShowActionsState(v);
-    writeFlag(SHOW_ACTIONS_KEY, v);
-    if (!v) setHideDone(false);
-  };
+  /** bubbles whose module stack is open (not saved: every map opens with them closed) */
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
   /** a link line being dragged out of a bubble's link handle (canvas coordinates) */
   const [linkDrag, setLinkDrag] = useState<{ id: string; from: Pt; to: Pt } | null>(null);
@@ -606,10 +610,8 @@ function Editor({
   const visible = useCallback(
     (id: string) =>
       id === viewRoot ||
-      ((!hideDone || !thing(w, id).done) &&
-        (!hideArchived || lifecycleOf(thing(w, id)) !== "archived") &&
-        (!matchSet || matchSet.has(id))),
-    [w, viewRoot, hideDone, hideArchived, matchSet],
+      ((!hideArchived || !isArchived(thing(w, id))) && (!matchSet || matchSet.has(id))),
+    [w, viewRoot, hideArchived, matchSet],
   );
 
   const positions = useMemo(() => place(w, viewRoot, visible), [w, viewRoot, visible]);
@@ -626,28 +628,34 @@ function Editor({
     for (const [id, p] of positions) {
       const n = doc.nodes[id];
       const t = thing(w, id);
-      const ti = typeInfo(t.type);
+      const tpl = templateOf(w.lib, t);
+      const isRoot = id === viewRoot;
+      const mods = t.kind ? [] : t.modules ?? [];
+      const open = expanded.has(id) && mods.length > 0;
       const hidden = n.children.filter((c) => !positions.has(c));
       out.push({
         id,
         type: "mind",
         position: { x: p.x, y: p.y },
         draggable: id !== viewRoot,
+        zIndex: open ? 1000 : undefined,
         data: {
           text: t.text,
-          done: !!t.done,
           collapsed: !!n.collapsed,
           hasKids: n.children.length > 0,
           hiddenCount: n.collapsed
             ? countDescendants(doc, id)
             : hidden.reduce((a, c) => a + 1 + countDescendants(doc, c), 0),
-          isRoot: id === viewRoot,
-          checkbox: showActions && !!t.checkbox,
-          color: t.color,
-          shape: t.shape ?? "rounded",
-          lifecycle: lifecycleOf(t),
-          typeLabel: ti.key === "generic" ? "" : ti.label,
-          notes: [t.leftOff && "Where I left off: " + t.leftOff, t.notes].filter(Boolean).join("\n\n"),
+          isRoot,
+          color: colorOf(w.lib, t),
+          size: t.size,
+          archived: isArchived(t),
+          status: statusOf(t),
+          typeLabel: tpl?.name ?? "",
+          modules: mods,
+          pinned: t.kind ? undefined : pinnedModule(t),
+          expanded: open,
+          notes: t.notes ?? "",
           isTopic: n.children.length > 0 || n.parentId === doc.rootId,
           isInbox: n.kind === "inbox",
           ageDays: t.touchedAt ? Math.floor((now - Date.parse(t.touchedAt)) / DAY) : 0,
@@ -656,12 +664,15 @@ function Editor({
       });
     }
     setNodes(out);
-  }, [positions, w, doc, links, viewRoot, setNodes, syncTick, showActions]);
+  }, [positions, w, doc, links, viewRoot, setNodes, syncTick, expanded]);
 
   const edges: Edge[] = useMemo(() => {
     const out: Edge[] = [];
-    const hOf = (id: string) => estHeight(thing(w, id).text);
-    const lc = (id: string) => lifecycleOf(thing(w, id));
+    const hOf = (id: string) => bubbleBox(thing(w, id));
+    const faded = (id: string) => {
+      const t = thing(w, id);
+      return isArchived(t) ? 0.25 : statusOf(t) === "paused" || statusOf(t) === "dropped" ? 0.45 : 1;
+    };
     for (const id of positions.keys()) {
       const pid = doc.nodes[id].parentId;
       if (id !== viewRoot && pid && positions.has(pid)) {
@@ -677,7 +688,7 @@ function Editor({
           style: {
             stroke: "#7d879c",
             strokeWidth: pid === viewRoot ? 3 : doc.nodes[id].children.length ? 2.2 : 1.5,
-            opacity: lc(id) === "paused" ? 0.45 : lc(id) === "archived" ? 0.25 : 1,
+            opacity: faded(id),
           },
         });
       }
@@ -730,10 +741,11 @@ function Editor({
     const sx = p.x * zoom + x;
     const sy = p.y * zoom + y;
     // only move the view when the node's middle is actually out of sight
-    const cx = sx + (NODE_W / 2) * zoom;
+    const bb = doc.nodes[selectedId] ? bubbleBox(thing(w, selectedId)) : { w: NODE_W, h: 40 };
+    const cx = sx + (bb.w / 2) * zoom;
     const cy = sy + 20 * zoom;
     if (cx < 0 || cy < 0 || cx > box.width || cy > box.height)
-      rf.setCenter(p.x + NODE_W / 2, p.y + estHeight(doc.nodes[selectedId] ? thing(w, selectedId).text : "") / 2, {
+      rf.setCenter(p.x + bb.w / 2, p.y + bb.h / 2, {
         zoom,
         duration: 200,
       });
@@ -823,11 +835,23 @@ function Editor({
         }
       }
     },
-    toggleDone: (id) =>
+    toggleExpand: (id) => {
+      setSelectedId(id);
+      setExpanded((s) => {
+        const n = new Set(s);
+        if (n.has(id)) n.delete(id);
+        else n.add(id);
+        return n;
+      });
+    },
+    updateModule: (id, moduleId, patch) =>
       update((d) => {
-        const nn = th(d, id);
-        nn.done = !nn.done;
-        if (nn.done) nn.checkbox = true;
+        const m = th(d, id).modules?.find((x) => x.id === moduleId) as Record<string, unknown> | undefined;
+        if (!m) return;
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === undefined) delete m[k];
+          else m[k] = v;
+        }
         touch(d, id);
       }),
     toggleCollapse: (id) =>
@@ -860,11 +884,13 @@ function Editor({
   /** Change fields of the thing behind one bubble and mark it as touched. */
   const setField = (id: string, patch: Partial<Thing>) =>
     update((d) => {
-      const t = th(d, id) as Record<string, unknown>;
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === undefined) delete t[k];
-        else t[k] = v;
-      }
+      applyPatch(th(d, id), patch);
+      touch(d, id);
+    });
+  /** Change the thing behind one bubble (and maybe the library), with undo. */
+  const editThing = (id: string): EditThing => (fn) =>
+    update((d) => {
+      fn(th(d, id), d.lib);
       touch(d, id);
     });
 
@@ -897,12 +923,11 @@ function Editor({
     if (!d.nodes[id]) return;
     setFocusId(null);
     setActiveTags([]);
-    if (thing(dw, id).done) setHideDone(false);
-    if (lifecycleOf(thing(dw, id)) === "archived") setHideArchived(false);
+    if (isArchived(thing(dw, id))) setHideArchived(false);
     let needsExpand = false;
     for (let c = d.nodes[id].parentId; c; c = d.nodes[c].parentId) {
       if (d.nodes[c].collapsed) needsExpand = true;
-      if (lifecycleOf(thing(dw, c)) === "archived") setHideArchived(false);
+      if (isArchived(thing(dw, c))) setHideArchived(false);
     }
     if (needsExpand)
       update((dd) => {
@@ -982,8 +1007,8 @@ function Editor({
         case " ":
           if (n.children.length) ui.toggleCollapse(sel);
           break;
-        case "x":
-          if (showActions && sel !== d.rootId) ui.toggleDone(sel);
+        case "m":
+          if (sel !== d.rootId && (thing(dw, sel).modules ?? []).length) ui.toggleExpand(sel);
           break;
         case "l":
           if (linkFrom) setLinkFrom(null);
@@ -994,7 +1019,11 @@ function Editor({
           break;
         case "p":
           if (sel !== d.rootId)
-            setField(sel, { lifecycle: lifecycleOf(thing(dw, sel)) === "paused" ? undefined : "paused" });
+            update((dd) => {
+              const t = th(dd, sel);
+              setStatus(t, statusOf(t) === "paused" ? "doing" : "paused");
+              touch(dd, sel);
+            });
           break;
         case "f":
           if (sel !== viewRoot) setFocusId(sel);
@@ -1265,16 +1294,13 @@ function Editor({
           >
             {selectedId !== viewRoot ? "Focus (F)" : "Unfocus"}
           </button>
-          <label className="chkbox" title="Checkboxes and done items. Off: they're hidden everywhere (nothing is lost).">
-            <input type="checkbox" checked={showActions} onChange={(e) => setShowActions(e.target.checked)} />
-            Show actions
-          </label>
-          {showActions && (
-            <label className="chkbox">
-              <input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} />
-              Hide done
-            </label>
-          )}
+          <button
+            disabled={!expanded.size}
+            onClick={() => setExpanded(new Set())}
+            title="Close every open module stack"
+          >
+            Close modules
+          </button>
           <label className="chkbox">
             <input type="checkbox" checked={hideArchived} onChange={(e) => setHideArchived(e.target.checked)} />
             Hide archived
@@ -1362,6 +1388,7 @@ function Editor({
             setMenu({ x: e.clientX, y: e.clientY, at: { x: e.clientX, y: e.clientY } });
           }}
           onPaneClick={() => setMenu(null)}
+          onMoveStart={() => setMenu(null)}
           onEdgeClick={(_e, edge) => {
             if (!edge.id.startsWith("link-")) return;
             const id = edge.id.slice(5);
@@ -1419,7 +1446,8 @@ function Editor({
           id={selectedId}
           isRoot={selectedId === doc.rootId}
           links={links}
-          showActions={showActions}
+          edit={editThing(selectedId)}
+          onManageTemplates={onManageTemplates}
           maps={maps}
           placedOn={places[doc.nodes[selectedId].thingId] ?? []}
           onShowIn={showIn}
@@ -1428,7 +1456,6 @@ function Editor({
             openMap(mapId);
           }}
           setField={setField}
-          onTouch={() => update((d) => touch(d, selectedId))}
           onLink={() => startLink(selectedId)}
           onUnlink={(other) => update((d) => toggleLink(d, selectedId, other))}
           onGo={reveal}
@@ -1518,8 +1545,8 @@ function Help({ onClose }: { onClose: () => void }) {
     ["Arrow keys", "Move around"],
     ["Alt + ↑ / ↓", "Reorder among siblings"],
     ["Space", "Collapse / expand"],
-    ["X", "Done / not done (only when “Show actions” is on)"],
-    ["P", "Pause / resume"],
+    ["M or the ⌄ on a bubble", "Open / close its modules"],
+    ["P", "Status: Paused / In progress"],
     ["L, then click a bubble", "Link / unlink two bubbles (dotted line)"],
     ["⌘N (or I)", "Quick capture into Unsorted"],
     ["⌘K", "Search everything"],
@@ -1528,7 +1555,7 @@ function Help({ onClose }: { onClose: () => void }) {
     ["Esc", "Leave focus / clear tag filter"],
     ["B", "Brain dump under the selected node"],
     ["⌘Z / ⇧⌘Z", "Undo / redo"],
-    ["Side panel", "Type, where I left off, details, lifecycle, notes, looks, links, other maps"],
+    ["Side panel", "Template, size, color, modules (★ = shown on the closed bubble), links, other maps"],
     ["Write #tag in text", "Tag it, then filter from the bar"],
   ];
   return (
@@ -1563,54 +1590,14 @@ const ago = (iso?: string) => {
   return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`;
 };
 
-/** A text box that saves when you leave it (or switch bubbles), not on every key. */
-function SavedText({
-  value,
-  onSave,
-  placeholder,
-  multiline,
-  className,
-}: {
-  value: string;
-  onSave: (v: string | undefined) => void;
-  placeholder?: string;
-  multiline?: boolean;
-  className?: string;
-}) {
-  const [val, setVal] = useState(value);
-  const valRef = useRef(val);
-  valRef.current = val;
-  const saved = useRef(value);
-  const save = () => {
-    const v = valRef.current.trim() ? valRef.current : "";
-    if (v === (saved.current ?? "")) return;
-    saved.current = v;
-    onSave(v || undefined);
-  };
-  const saveRef = useRef(save);
-  saveRef.current = save;
-  useEffect(() => () => saveRef.current(), []);
-  const props = {
-    className,
-    value: val,
-    placeholder,
-    onBlur: save,
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setVal(e.target.value),
-    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      if (e.key === "Escape" || (!multiline && e.key === "Enter")) (e.target as HTMLElement).blur();
-    },
-  };
-  return multiline ? <textarea {...props} /> : <input type="text" {...props} />;
-}
-
 function Panel({
   w,
   id,
   isRoot,
   links: allLinks,
-  showActions,
+  edit,
+  onManageTemplates,
   setField,
-  onTouch,
   onLink,
   onUnlink,
   onGo,
@@ -1623,9 +1610,9 @@ function Panel({
   id: string;
   isRoot: boolean;
   links: { a: string; b: string }[];
-  showActions: boolean;
+  edit: EditThing;
+  onManageTemplates: () => void;
   setField: (id: string, patch: Partial<Thing>) => void;
-  onTouch: () => void;
   onLink: () => void;
   onUnlink: (other: string) => void;
   onGo: (id: string) => void;
@@ -1638,7 +1625,6 @@ function Panel({
   const doc = w.map;
   const n = doc.nodes[id];
   const t = thing(w, id);
-  const ti = typeInfo(t.type);
   const isInbox = n.kind === "inbox";
   const special = isRoot || isInbox; // map titles and inboxes aren't real things
 
@@ -1654,115 +1640,33 @@ function Panel({
   return (
     <aside className="panel">
       <div className="panel-title">{t.text || "(empty)"}</div>
-      {!special && (
+      {special ? (
         <>
-          <div className="row-label">Type</div>
-          <div className="seg">
-            {TYPES.map((ty) => (
-              <button
-                key={ty.key}
-                className={ti.key === ty.key ? "on" : ""}
-                onClick={() => setField(id, { type: ty.key === "generic" ? undefined : ty.key })}
-              >
-                {ty.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="row-label">Where I left off</div>
+          <div className="row-label">Notes</div>
           <SavedText
             multiline
-            className="notes leftoff"
-            value={t.leftOff ?? ""}
-            placeholder="So future you can pick it up again…"
-            onSave={(v) => setField(id, { leftOff: v })}
+            className="notes"
+            value={t.notes ?? ""}
+            placeholder="A few lines about this map…"
+            onSave={(v) => setField(id, { notes: v })}
           />
-
-          {ti.fields.map((f) => (
-            <label key={f.key} className="field">
-              <span className="row-label">{f.label}</span>
-              <SavedText
-                value={t.fields?.[f.key] ?? ""}
-                onSave={(v) => {
-                  const fields = { ...(t.fields ?? {}) };
-                  if (v) fields[f.key] = v;
-                  else delete fields[f.key];
-                  setField(id, { fields: Object.keys(fields).length ? fields : undefined });
-                }}
-              />
-            </label>
-          ))}
-
-          <div className="row-label">Lifecycle</div>
-          <div className="seg">
-            {LIFECYCLES.map((lc) => (
-              <button
-                key={lc.key}
-                title={lc.hint}
-                className={lifecycleOf(t) === lc.key ? "on" : ""}
-                onClick={() => setField(id, { lifecycle: lc.key === "ongoing" ? undefined : lc.key })}
-              >
-                {lc.label}
-              </button>
-            ))}
-          </div>
+        </>
+      ) : (
+        <>
+          <ThingEditor t={t} lib={w.lib} edit={edit} onManageTemplates={onManageTemplates} />
+          <label className="chkbox archive-box" title="Archived bubbles fade, and “Hide archived” hides them">
+            <input
+              type="checkbox"
+              checked={isArchived(t)}
+              onChange={(e) => setField(id, { lifecycle: e.target.checked ? "archived" : undefined })}
+            />
+            Archived
+          </label>
         </>
       )}
 
-      <div className="row-label">Notes</div>
-      <SavedText
-        multiline
-        className="notes"
-        value={t.notes ?? ""}
-        placeholder="A few lines about this…"
-        onSave={(v) => setField(id, { notes: v })}
-      />
-
       {!isRoot && (
         <>
-          {showActions && (
-            <label className="chkbox">
-              <input
-                type="checkbox"
-                checked={!!t.checkbox}
-                onChange={(e) => setField(id, { checkbox: e.target.checked || undefined, done: e.target.checked ? t.done : undefined })}
-              />
-              Show checkbox
-            </label>
-          )}
-
-          <div className="row-label">Color</div>
-          <div className="swatches">
-            <button
-              className={"sw" + (!t.color ? " on" : "")}
-              style={{ background: "#fff" }}
-              title="none"
-              onClick={() => setField(id, { color: undefined })}
-            />
-            {Object.entries(COLORS).map(([k, c]) => (
-              <button
-                key={k}
-                className={"sw" + (t.color === k ? " on" : "")}
-                style={{ background: c.bg, borderColor: c.border }}
-                title={k}
-                onClick={() => setField(id, { color: k })}
-              />
-            ))}
-          </div>
-
-          <div className="row-label">Shape</div>
-          <div className="seg">
-            {SHAPES.map((sh) => (
-              <button
-                key={sh}
-                className={(t.shape ?? "rounded") === sh ? "on" : ""}
-                onClick={() => setField(id, { shape: sh === "rounded" ? undefined : sh })}
-              >
-                {sh}
-              </button>
-            ))}
-          </div>
-
           <div className="row-label">Links</div>
           {links.length === 0 && <div className="muted">No links yet.</div>}
           <ul className="links">

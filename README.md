@@ -117,3 +117,12 @@ dependency-free Node server (`server/server.mjs`) that only listens on
 - **Rediscover** (⌘2): three gentle suggestions of things you haven't touched for a while, spread across areas, with Open, Still interested, Show less often, Hide from Rediscover and Archive. "Show me others" for a new set. Nothing is ever "overdue".
 - "What did I forget?" and the "N days" badges on bubbles are gone (Rediscover replaces them).
 - **Right-click a bubble** for a menu: create a bubble under it or next to it, or delete it. Right-click empty space: create a bubble there.
+
+## v0.6: templates and modules
+
+- **Every bubble is a rounded rectangle.** Shapes are gone; color stays. Pick a **size** (S / M / L) in the side panel.
+- **Modules** hold the information on a bubble, and any bubble can take any module: **Progress** (title, current / total, unit), **Field** (name: value, e.g. Author), **Status** (Want / In progress / Paused / Done / Dropped), **Note** (e.g. "Where I left off"), **Image** (kept in the data folder's `images/`), **Checklist**, **Link** and **Rating** (1–5 stars). Add, edit, reorder and remove them in the side panel.
+- **Closed bubbles** show the title plus one module in miniature (★ in the side panel picks which). The **⌄** on a bubble (or **M**) opens its modules as cards under it, floating over the map; quick changes (progress ±1, ticking items, stars, status) work right on those cards. "Close modules" in the toolbar closes them all.
+- **Templates** replace the fixed types: a name, a color and the modules a new bubble starts with. Type a template name in the side panel to pick one (autocomplete) or to create a new one from the bubble's modules. Switching template drops the old template's modules you never filled in. **Templates** (left side) renames, recolors, edits default modules, merges and deletes them.
+- **P** sets the Status to Paused (or back to In progress). **Archived** is a checkbox in the side panel.
+- Upgrade: on first start the server turns Book / Game / Series / Idea into templates and old fields, "Where I left off", notes, lifecycle and checkboxes into modules. The old library is copied to `backups/library-v1-*.json` first.
