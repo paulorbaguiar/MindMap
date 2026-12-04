@@ -2,7 +2,6 @@ import { createContext, memo, useContext, useEffect, useRef, useState } from "re
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { sizeInfo, splitTags, stripTags, toneVars, type Module, type Size, type StatusValue } from "./model";
 import { AddModule, ModuleEditor, ModuleMini, type EditThing } from "./modules";
-import { COOKIE_ROOT } from "./shapes";
 
 export type MindNodeData = {
   text: string;
@@ -208,11 +207,6 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
       {SIDES.map(([k, pos]) => (
         <Handle key={"s" + k} type="source" position={pos} id={"s-" + k} className="hdl" />
       ))}
-      {data.isRoot && (
-        <svg className="cookie" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-          <path d={COOKIE_ROOT} />
-        </svg>
-      )}
       {!data.isRoot && !editing && (data.typeLabel || data.archived || data.linkCount > 0) && (
         <div className="node-head">
           {data.typeLabel && <span className="tpl">{data.typeLabel}</span>}
@@ -258,6 +252,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
           onDoubleClick={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
+          <div className="stack-scroll">
           {data.modules.map((m, i) => (
             <ModuleEditor
               key={m.id}
@@ -270,6 +265,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
           ))}
           {data.modules.length === 0 && <p className="stack-empty">No modules yet. Add progress, a status, notes…</p>}
           <AddModule short label="+ Add module" onAdd={(k) => ui.addModule(id, k)} />
+          </div>
         </div>
       )}
     </div>
