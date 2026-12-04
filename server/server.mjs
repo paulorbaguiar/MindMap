@@ -12,11 +12,13 @@ const MAPS = path.join(DATA_DIR, "maps");
 const TRASH = path.join(DATA_DIR, "trash");
 const BACKUPS = path.join(DATA_DIR, "backups");
 const LIBRARY = path.join(DATA_DIR, "library.json");
+const IMAGES = path.join(DATA_DIR, "images");
 const DIST = path.join(ROOT, "dist");
 const PORT = Number(process.env.PORT || 5180);
 
 await fs.mkdir(MAPS, { recursive: true });
 await fs.mkdir(TRASH, { recursive: true });
+await fs.mkdir(IMAGES, { recursive: true });
 
 /** Write a file so that a crash never leaves half of it behind. */
 async function writeAtomic(file, data) {
@@ -34,7 +36,7 @@ async function readLibrary() {
     lib.links ??= [];
     return lib;
   } catch (e) {
-    if (e.code === "ENOENT") return { version: 1, things: {}, links: [] };
+    if (e.code === "ENOENT") return { version: 2, things: {}, links: [], templates: seedTemplates() };
     throw e; // a library we can't read must never be overwritten with an empty one
   }
 }
@@ -57,6 +59,7 @@ async function migrateOldMaps() {
   }
   if (!pending.length) return;
   const lib = await readLibrary();
+  lib.version = 1; // things below are written in the old format; migrateLibrary() upgrades them next
   const converted = [];
   for (const { f, doc } of pending) {
     const version = doc.version ?? 1;
@@ -163,6 +166,96 @@ async function mergeInboxes() {
 }
 await mergeInboxes();
 
+/** The templates a library starts with (they used to be the fixed types). */
+function seedTemplates() {
+  const m = (kind, extra = {}) => ({ id: uid(), kind, ...extra });
+  const leftOff = () => m("note", { title: "Where I left off" });
+  return [
+    { id: "book", name: "Book", color: "blue", modules: [m("field", { key: "Author" }), m("progress", { title: "Reading", unit: "pages" }), m("status"), leftOff()] },
+    { id: "game", name: "Game", color: "purple", modules: [m("field", { key: "Platform" }), m("progress", { title: "Progress", total: 100, unit: "%" }), m("status"), leftOff()] },
+    { id: "series", name: "Series", color: "pink", modules: [m("field", { key: "Season" }), m("progress", { title: "Episodes", unit: "episodes" }), m("status"), leftOff()] },
+    { id: "idea", name: "Idea", color: "yellow", modules: [m("note", { title: "Notes" })] },
+  ];
+}
+
+/**
+ * v0.6: fixed types become templates and type attributes become modules.
+ * Library format 1 → 2. The old library is copied to backups/ first.
+ *  - type → templateId (Book/Game/Series/Idea become editable templates)
+ *  - type fields → Field modules, or Progress modules when they hold a number
+ *  - "Where I left off" → a Note module; notes → a "Notes" Note module
+ *  - lifecycle paused / explored → Status module Paused / Done (unsorted and archived stay)
+ *  - per-bubble checkbox → a Checklist module; shape → gone (every bubble is a rounded rectangle)
+ */
+async function migrateLibrary() {
+  let raw;
+  try {
+    raw = await fs.readFile(LIBRARY, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return;
+    throw e;
+  }
+  const lib = JSON.parse(raw);
+  if ((lib.version ?? 1) >= 2) return;
+  await fs.mkdir(BACKUPS, { recursive: true });
+  await fs.writeFile(path.join(BACKUPS, `library-v1-${Date.now()}.json`), raw);
+  lib.templates = seedTemplates();
+  const m = (kind, extra = {}) => ({ id: uid(), kind, ...extra });
+  const num = (v) => (/^\s*\d+(\.\d+)?\s*$/.test(v ?? "") ? Number(v) : null);
+  for (const t of Object.values(lib.things ?? {})) {
+    const mods = [];
+    const f = t.fields ?? {};
+    const used = new Set();
+    const field = (k, label) => {
+      if (f[k] && String(f[k]).trim()) mods.push(m("field", { key: label, value: String(f[k]) }));
+      used.add(k);
+    };
+    const progress = (k, title, unit, fallbackLabel, total) => {
+      used.add(k);
+      if (!f[k] || !String(f[k]).trim()) return;
+      const pct = String(f[k]).match(/^\s*(\d+(\.\d+)?)\s*%\s*$/);
+      if (num(f[k]) !== null) mods.push(m("progress", { title, unit, current: num(f[k]), ...(total ? { total } : {}) }));
+      else if (pct) mods.push(m("progress", { title, unit: "%", current: Number(pct[1]), total: 100 }));
+      else mods.push(m("field", { key: fallbackLabel, value: String(f[k]) }));
+    };
+    if (t.type === "book") {
+      field("author", "Author");
+      progress("page", "Reading", "pages", "Page or chapter");
+    } else if (t.type === "game") {
+      field("platform", "Platform");
+      progress("progress", "Progress", "%", "Progress", 100);
+    } else if (t.type === "series") {
+      field("season", "Season");
+      progress("episode", "Episodes", "episodes", "Episode");
+    }
+    for (const [k, v] of Object.entries(f)) if (!used.has(k) && String(v).trim()) mods.push(m("field", { key: k, value: String(v) }));
+    if (t.lifecycle === "paused") mods.push(m("status", { status: "paused" }));
+    if (t.lifecycle === "explored") mods.push(m("status", { status: "done" }));
+    if (t.leftOff && t.leftOff.trim()) mods.push(m("note", { title: "Where I left off", text: t.leftOff }));
+    if (t.notes && t.notes.trim() && !t.kind) {
+      mods.push(m("note", { title: "Notes", text: t.notes }));
+      delete t.notes;
+    }
+    if (t.checkbox || t.done) mods.push(m("checklist", { items: [{ id: uid(), text: "Done", ...(t.done ? { done: true } : {}) }] }));
+    const tpl = lib.templates.find((x) => x.id === t.type);
+    if (tpl) {
+      // start like a new bubble of that template: add its modules that are still missing
+      t.templateId = tpl.id;
+      const slot = (x) => x.kind + ":" + (x.kind === "status" ? "" : String(x.title ?? x.key ?? "").toLowerCase());
+      const have = new Set(mods.map(slot));
+      for (const b of tpl.modules)
+        if (!have.has(slot(b))) mods.push({ ...b, id: uid(), ...(b.kind === "progress" ? { current: 0 } : {}) });
+    }
+    if (t.lifecycle !== "unsorted" && t.lifecycle !== "archived") delete t.lifecycle;
+    for (const k of ["type", "fields", "leftOff", "shape", "checkbox", "done"]) delete t[k];
+    if (mods.length) t.modules = [...(t.modules ?? []), ...mods];
+  }
+  lib.version = 2;
+  await writeAtomic(LIBRARY, JSON.stringify(lib, null, 2));
+  console.log(`Upgraded the library to templates and modules (old copy in ${BACKUPS})`);
+}
+await migrateLibrary();
+
 const ID_RE = /^[a-z0-9-]{4,64}$/i;
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -173,6 +266,48 @@ const MIME = {
   ".ico": "image/x-icon",
   ".json": "application/json",
 };
+
+const IMAGE_TYPES = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/heic": ".heic" };
+const IMAGE_RE = /^[a-z0-9]{4,40}\.(png|jpg|gif|webp|heic)$/;
+MIME[".jpg"] = "image/jpeg";
+MIME[".gif"] = "image/gif";
+MIME[".webp"] = "image/webp";
+MIME[".heic"] = "image/heic";
+
+const readRaw = (req, limit = 25 * 1024 * 1024) =>
+  new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > limit) reject(new Error("too large"));
+      else chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+
+/** POST /api/images (raw image bytes) → { file }; GET /api/images/:file. Pictures stay on this Mac. */
+async function handleImages(req, res, parts) {
+  if (parts.length === 2 && req.method === "POST") {
+    const ext = IMAGE_TYPES[(req.headers["content-type"] || "").split(";")[0].trim()];
+    if (!ext) return send(res, 400, { error: "not a supported image" });
+    const body = await readRaw(req);
+    const file = uid() + ext;
+    await writeAtomic(path.join(IMAGES, file), body);
+    return send(res, 200, { file });
+  }
+  if (parts.length === 3 && req.method === "GET" && IMAGE_RE.test(parts[2])) {
+    try {
+      const body = await fs.readFile(path.join(IMAGES, parts[2]));
+      res.writeHead(200, { "Content-Type": MIME[path.extname(parts[2])] || "application/octet-stream", "Cache-Control": "max-age=31536000" });
+      return res.end(body);
+    } catch {
+      return send(res, 404, { error: "not found" });
+    }
+  }
+  return send(res, 400, { error: "bad request" });
+}
 
 const send = (res, status, body, type = "application/json") => {
   res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" });
@@ -228,7 +363,7 @@ async function handleLibrary(req, res) {
   if (req.method === "GET") return send(res, 200, await readLibrary());
   if (req.method === "PUT") {
     const lib = JSON.parse(await readBody(req));
-    if (!lib || typeof lib.things !== "object" || !Array.isArray(lib.links))
+    if (!lib || lib.version !== 2 || typeof lib.things !== "object" || !Array.isArray(lib.links))
       return send(res, 400, { error: "invalid library" });
     await writeAtomic(LIBRARY, JSON.stringify(lib, null, 2));
     return send(res, 200, { ok: true });
@@ -313,6 +448,7 @@ const server = http.createServer(async (req, res) => {
     const parts = pathname.split("/").filter(Boolean);
     if (parts[0] === "api" && parts[1] === "maps") return await handleApi(req, res, parts);
     if (parts[0] === "api" && parts[1] === "library" && parts.length === 2) return await handleLibrary(req, res);
+    if (parts[0] === "api" && parts[1] === "images") return await handleImages(req, res, parts);
     if (parts[0] === "api" && parts[1] === "places" && req.method === "GET") return send(res, 200, await places());
     return await serveStatic(req, res, pathname);
   } catch (e) {

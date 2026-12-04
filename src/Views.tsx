@@ -3,16 +3,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MapMeta } from "./api";
 import {
-  LIFECYCLES,
-  lifecycleOf,
+  firstNoteOf,
+  isArchived,
+  leftOffOf,
   nowIso,
   search,
-  TYPES,
-  typeInfo,
+  statusLabel,
+  statusOf,
+  templateOf,
   type Area,
   type Library,
   type Thing,
 } from "./model";
+import { ThingEditor, type EditThing } from "./modules";
 
 const ago = (iso?: string) => {
   if (!iso) return "";
@@ -27,13 +30,14 @@ export function whereText(lib: Library, maps: MapMeta[], mapIds: string[], thing
   return (lib.unsorted ?? []).includes(thingId) ? "Unsorted" : "Not on any map";
 }
 
-function Meta({ t }: { t: Thing }) {
-  const ti = typeInfo(t.type);
-  const lc = lifecycleOf(t);
+function Meta({ t, lib }: { t: Thing; lib: Library }) {
+  const tpl = templateOf(lib, t);
+  const st = statusOf(t);
   return (
     <span className="meta">
-      {ti.key !== "generic" && <span className="type-badge">{ti.label}</span>}
-      {lc !== "ongoing" && lc !== "unsorted" && <span>{LIFECYCLES.find((l) => l.key === lc)?.label}</span>}
+      {tpl && <span className="type-badge">{tpl.name}</span>}
+      {st && <span>{statusLabel(st)}</span>}
+      {isArchived(t) && <span>Archived</span>}
     </span>
   );
 }
@@ -125,11 +129,11 @@ export function SearchBox({
           {results.map((t, i) => (
             <li key={t.id} className={i === sel ? "on" : ""} onMouseEnter={() => setSel(i)} onClick={() => onPick(t.id)}>
               <div className="r-title">
-                {t.text || "(empty)"} <Meta t={t} />
+                {t.text || "(empty)"} <Meta t={t} lib={lib} />
               </div>
               <div className="r-sub">
                 {whereText(lib, maps, whereIs(t.id), t.id)}
-                {t.leftOff && <> · {firstLine(t.leftOff)}</>}
+                {leftOffOf(t) && <> · {firstLine(leftOffOf(t))}</>}
               </div>
             </li>
           ))}
@@ -147,7 +151,8 @@ export function ThingCard({
   lib,
   maps,
   mapIds,
-  onChange,
+  edit,
+  onManageTemplates,
   onOpenOn,
   onPutOn,
   onDelete,
@@ -158,25 +163,16 @@ export function ThingCard({
   maps: MapMeta[];
   /** maps it sits on */
   mapIds: string[];
-  onChange: (patch: Partial<Thing>) => void;
+  edit: EditThing;
+  onManageTemplates: () => void;
   onOpenOn: (mapId: string) => void;
   onPutOn: (mapId: string) => void;
   onDelete: () => void;
   onClose: () => void;
 }) {
-  const ti = typeInfo(t.type);
   const [text, setText] = useState(t.text);
-  const [leftOff, setLeftOff] = useState(t.leftOff ?? "");
-  const [notes, setNotes] = useState(t.notes ?? "");
-  const [fields, setFields] = useState<Record<string, string>>(t.fields ?? {});
   const save = () => {
-    const patch: Partial<Thing> = {};
-    if (text.trim() && text.trim() !== t.text) patch.text = text.trim();
-    if ((leftOff.trim() || undefined) !== t.leftOff) patch.leftOff = leftOff.trim() ? leftOff : undefined;
-    if ((notes.trim() || undefined) !== t.notes) patch.notes = notes.trim() ? notes : undefined;
-    const f = Object.fromEntries(Object.entries(fields).filter(([, v]) => v.trim()));
-    if (JSON.stringify(f) !== JSON.stringify(t.fields ?? {})) patch.fields = Object.keys(f).length ? f : undefined;
-    if (Object.keys(patch).length) onChange(patch);
+    if (text.trim() && text.trim() !== t.text) edit((tt) => void (tt.text = text.trim()));
   };
   const close = () => {
     save();
@@ -190,49 +186,23 @@ export function ThingCard({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onBlur={save}
-          onKeyDown={(e) => e.key === "Escape" && close()}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") close();
+            if (e.key === "Enter") (e.target as HTMLElement).blur();
+          }}
         />
         <div className="muted small">{whereText(lib, maps, mapIds, t.id)}</div>
-        <div className="row-label">Type</div>
-        <div className="seg">
-          {TYPES.map((ty) => (
-            <button
-              key={ty.key}
-              className={ti.key === ty.key ? "on" : ""}
-              onClick={() => (save(), onChange({ type: ty.key === "generic" ? undefined : ty.key }))}
-            >
-              {ty.label}
-            </button>
-          ))}
-        </div>
-        <div className="row-label">Where I left off</div>
-        <textarea className="notes leftoff" value={leftOff} onChange={(e) => setLeftOff(e.target.value)} onBlur={save} />
-        {ti.fields.map((f) => (
-          <label key={f.key} className="field">
-            <span className="row-label">{f.label}</span>
+        <div className="thing-card-body">
+          <ThingEditor t={t} lib={lib} edit={edit} onManageTemplates={onManageTemplates} />
+          <label className="chkbox archive-box">
             <input
-              type="text"
-              value={fields[f.key] ?? ""}
-              onChange={(e) => setFields((x) => ({ ...x, [f.key]: e.target.value }))}
-              onBlur={save}
+              type="checkbox"
+              checked={isArchived(t)}
+              onChange={(e) => edit((tt) => void (e.target.checked ? (tt.lifecycle = "archived") : tt.lifecycle === "archived" && delete tt.lifecycle))}
             />
+            Archived
           </label>
-        ))}
-        <div className="row-label">Lifecycle</div>
-        <div className="seg">
-          {LIFECYCLES.map((lc) => (
-            <button
-              key={lc.key}
-              title={lc.hint}
-              className={lifecycleOf(t) === lc.key ? "on" : ""}
-              onClick={() => (save(), onChange({ lifecycle: lc.key === "ongoing" ? undefined : lc.key }))}
-            >
-              {lc.label}
-            </button>
-          ))}
         </div>
-        <div className="row-label">Notes</div>
-        <textarea className="notes" value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={save} />
         <div className="modal-actions spread">
           <span>
             {mapIds.map((id) => (
@@ -470,17 +440,17 @@ export function Rediscover({
           {cards.map((t) => (
             <article key={t.id} className="rd-card">
               <div className="rd-top">
-                <Meta t={t} />
+                <Meta t={t} lib={lib} />
                 <span className="muted small">{whereText(lib, maps, whereIs(t.id), t.id)}</span>
               </div>
               <h3 onClick={() => act(t.id, "open")}>{t.text}</h3>
-              {t.leftOff ? (
+              {leftOffOf(t) ? (
                 <p className="rd-left">
                   <span className="row-label">Where I left off</span>
-                  {t.leftOff}
+                  {leftOffOf(t)}
                 </p>
-              ) : t.notes ? (
-                <p className="rd-left">{firstLine(t.notes)}</p>
+              ) : firstNoteOf(t) ? (
+                <p className="rd-left">{firstLine(firstNoteOf(t))}</p>
               ) : null}
               {t.touchedAt && <p className="muted small">Last touched {ago(t.touchedAt)}</p>}
               <div className="rd-actions">

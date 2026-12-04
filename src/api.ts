@@ -37,3 +37,8 @@ export const placeOn = (mapId: string, thingId: string): Promise<{ ok: boolean; 
   }).then(json);
 
 export const saveLibrary = (lib: Library, keepalive = false) => put("/api/library", lib, keepalive);
+
+/** Store a picture on this Mac (in the data folder). Returns its file name. */
+export const uploadImage = (file: Blob): Promise<{ file: string }> =>
+  fetch("/api/images", { method: "POST", headers: { "Content-Type": file.type }, body: file }).then(json);
+export const imageUrl = (file: string) => `/api/images/${file}`;

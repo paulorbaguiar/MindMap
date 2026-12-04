@@ -5,35 +5,57 @@
 // where a thing sits on that map. The same thing can sit on several maps, and
 // editing it on one map changes it everywhere.
 
-export type Lifecycle = "unsorted" | "ongoing" | "paused" | "explored" | "archived";
-export type ThingType = "generic" | "book" | "game" | "series" | "idea";
-export type Shape =
-  | "rounded"
-  | "pill"
-  | "square"
-  | "dashed"
-  | "dotted"
-  | "double"
-  | "wavy"
-  | "spiky"
-  | "cloud";
+/** System states kept outside the Status module: captured-not-placed, and put away. */
+export type Lifecycle = "unsorted" | "archived";
+export type Size = "s" | "m" | "l";
+
+export type ModuleKind = "progress" | "field" | "status" | "note" | "image" | "checklist" | "link" | "rating";
+export type StatusValue = "want" | "doing" | "paused" | "done" | "dropped";
+export type CheckItem = { id: string; text: string; done?: boolean };
+
+/**
+ * One block of information on a bubble. Every bubble can hold any module;
+ * which fields a module uses depends on its kind:
+ *  progress: title, current, total, unit   field: key, value
+ *  status: status                          note: title, text
+ *  image: file, caption                    checklist: title, items
+ *  link: url, label                        rating: rating (1-5)
+ */
+export type Module = {
+  id: string;
+  kind: ModuleKind;
+  title?: string;
+  current?: number;
+  total?: number;
+  unit?: string;
+  key?: string;
+  value?: string;
+  status?: StatusValue;
+  text?: string;
+  file?: string;
+  caption?: string;
+  items?: CheckItem[];
+  url?: string;
+  label?: string;
+  rating?: number;
+};
+
+/** A user-made kind of thing ("Book", "Anime"…): a name, a color and the modules a new one starts with. */
+export type Template = { id: string; name: string; color?: string; modules: Module[] };
 
 /** What a thing is: stored once, in the library. */
 export type Thing = {
   id: string;
   text: string;
-  type?: ThingType; // unset = generic
-  /** the "Where I left off" note */
-  leftOff?: string;
-  /** type-specific fields, e.g. { author: "…", page: "142" } */
-  fields?: Record<string, string>;
-  lifecycle?: Lifecycle; // unset = ongoing
+  templateId?: string;
+  modules?: Module[];
+  /** id of the module shown in miniature on the collapsed bubble (default: picked automatically) */
+  pinned?: string;
+  size?: Size; // unset = m
+  lifecycle?: Lifecycle; // unset = normal
+  /** only map titles use this now; real things keep notes in Note modules */
   notes?: string;
   color?: string; // key of COLORS
-  shape?: Shape;
-  /** show a checkbox on this bubble (only when "Show actions" is on) */
-  checkbox?: boolean;
-  done?: boolean;
   /** ISO time this thing was last created/edited/moved/touched */
   touchedAt?: string;
   createdAt?: string;
@@ -54,9 +76,10 @@ export type Area = { id: string; name: string; mapIds: string[] };
 export type Link = { id: string; a: string; b: string };
 
 export type Library = {
-  version: 1;
+  version: 2;
   things: Record<string, Thing>;
   links: Link[];
+  templates?: Template[];
   /** captured things not placed on any map yet, newest first */
   unsorted?: string[];
   /** Atlas areas; unset until the Atlas is first opened */
@@ -97,53 +120,182 @@ export const COLORS: Record<string, { bg: string; border: string }> = {
   orange: { bg: "#ffe5cf", border: "#e89a55" },
   gray: { bg: "#ececec", border: "#a8a8a8" },
 };
-export const SHAPES: Shape[] = ["rounded", "pill", "square", "dashed", "dotted", "double", "wavy", "spiky", "cloud"];
-/** shapes drawn as an SVG outline instead of a CSS border */
-export const SVG_SHAPES: Shape[] = ["wavy", "spiky", "cloud"];
 
-export const LIFECYCLES: { key: Lifecycle; label: string; hint: string }[] = [
-  { key: "unsorted", label: "Unsorted", hint: "Captured, not sorted yet" },
-  { key: "ongoing", label: "Ongoing", hint: "Part of my life right now" },
-  { key: "paused", label: "Paused", hint: "Set aside for now" },
-  { key: "explored", label: "Explored", hint: "Done with it, worth remembering" },
-  { key: "archived", label: "Archived", hint: "Hidden when “Hide archived” is on" },
+export const SIZES: { key: Size; label: string; w: number; font: number; chars: number }[] = [
+  { key: "s", label: "S", w: 160, font: 12, chars: 19 },
+  { key: "m", label: "M", w: 220, font: 14, chars: 26 },
+  { key: "l", label: "L", w: 300, font: 16, chars: 31 },
 ];
+export const sizeInfo = (s?: Size) => SIZES.find((x) => x.key === (s ?? "m")) ?? SIZES[1];
 
-export const TYPES: { key: ThingType; label: string; fields: { key: string; label: string }[] }[] = [
-  { key: "generic", label: "Generic", fields: [] },
-  {
-    key: "book",
-    label: "Book",
-    fields: [
-      { key: "author", label: "Author" },
-      { key: "page", label: "Page or chapter" },
-    ],
-  },
-  {
-    key: "game",
-    label: "Game",
-    fields: [
-      { key: "platform", label: "Platform" },
-      { key: "progress", label: "Progress" },
-    ],
-  },
-  {
-    key: "series",
-    label: "Series",
-    fields: [
-      { key: "season", label: "Season" },
-      { key: "episode", label: "Episode" },
-    ],
-  },
-  { key: "idea", label: "Idea", fields: [] },
+export const MODULE_KINDS: { kind: ModuleKind; label: string; hint: string }[] = [
+  { kind: "progress", label: "Progress", hint: "How far along: pages, episodes, %…" },
+  { kind: "status", label: "Status", hint: "Want / In progress / Paused / Done / Dropped" },
+  { kind: "note", label: "Note", hint: "Free text, like where you left off" },
+  { kind: "field", label: "Field", hint: "A name and a value, like Author: Tolkien" },
+  { kind: "checklist", label: "Checklist", hint: "Items to tick off" },
+  { kind: "rating", label: "Rating", hint: "1 to 5 stars" },
+  { kind: "link", label: "Link", hint: "A web address" },
+  { kind: "image", label: "Image", hint: "A cover or picture, kept on this Mac" },
 ];
-export const typeInfo = (t?: ThingType) => TYPES.find((x) => x.key === (t ?? "generic")) ?? TYPES[0];
+export const kindLabel = (k: ModuleKind) => MODULE_KINDS.find((x) => x.kind === k)?.label ?? k;
+
+export const STATUSES: { key: StatusValue; label: string }[] = [
+  { key: "want", label: "Want" },
+  { key: "doing", label: "In progress" },
+  { key: "paused", label: "Paused" },
+  { key: "done", label: "Done" },
+  { key: "dropped", label: "Dropped" },
+];
+export const statusLabel = (s?: StatusValue) => STATUSES.find((x) => x.key === s)?.label ?? "";
 
 export const nowIso = () => new Date().toISOString();
 export const uid = () =>
   Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
 
-export const emptyLibrary = (): Library => ({ version: 1, things: {}, links: [] });
+export const emptyLibrary = (): Library => ({ version: 2, things: {}, links: [], templates: [] });
+
+// ---- modules & templates ------------------------------------------------
+
+export const newModule = (kind: ModuleKind, extra: Partial<Module> = {}): Module => ({
+  id: uid(),
+  kind,
+  ...(kind === "checklist" ? { items: [] } : {}),
+  ...extra,
+});
+
+export const statusOf = (t: Thing): StatusValue | undefined => t.modules?.find((m) => m.kind === "status")?.status;
+export const isArchived = (t: Thing) => t.lifecycle === "archived";
+
+/** Set (or clear) the Status module's value, adding the module when needed. */
+export function setStatus(t: Thing, s?: StatusValue) {
+  t.modules ??= [];
+  let m = t.modules.find((x) => x.kind === "status");
+  if (!m) {
+    if (!s) return;
+    m = newModule("status");
+    t.modules.push(m);
+  }
+  if (s) m.status = s;
+  else delete m.status;
+}
+
+export const templateOf = (lib: Library, t: Thing) =>
+  t.templateId ? (lib.templates ?? []).find((x) => x.id === t.templateId) : undefined;
+export const templateByName = (lib: Library, name: string) =>
+  (lib.templates ?? []).find((x) => x.name.trim().toLowerCase() === name.trim().toLowerCase());
+/** The bubble's color: its own, else its template's. */
+export const colorOf = (lib: Library, t: Thing) => t.color ?? templateOf(lib, t)?.color;
+
+const LEFT_OFF_RE = /left off|parei/i;
+/** The text of a "Where I left off" note, if it has one. */
+export const leftOffOf = (t: Thing) =>
+  t.modules?.find((m) => m.kind === "note" && m.text?.trim() && LEFT_OFF_RE.test(m.title ?? ""))?.text;
+export const firstNoteOf = (t: Thing) => t.modules?.find((m) => m.kind === "note" && m.text?.trim())?.text;
+
+/** The module shown in miniature on the collapsed bubble. */
+export function pinnedModule(t: Thing): Module | undefined {
+  const ms = t.modules ?? [];
+  if (!ms.length) return undefined;
+  const p = t.pinned && ms.find((m) => m.id === t.pinned);
+  if (p) return p;
+  for (const k of ["progress", "status", "rating", "checklist"] as ModuleKind[]) {
+    const m = ms.find((x) => x.kind === k);
+    if (m) return m;
+  }
+  return ms[0];
+}
+
+const norm = (s?: string) => (s ?? "").trim().toLowerCase();
+/** Two modules fill the same slot (so a template doesn't add a second "Author"). */
+const sameSlot = (a: Module, b: Module) =>
+  a.kind === b.kind && (a.kind === "status" || a.kind === "rating" || norm(a.title ?? a.key) === norm(b.title ?? b.key));
+
+/** A module's shape without its values: what a template stores. */
+export function blueprint(m: Module): Module {
+  const out: Module = { id: uid(), kind: m.kind };
+  for (const k of ["title", "key", "unit", "total", "label"] as const) if (m[k] !== undefined && m[k] !== "") (out as Record<string, unknown>)[k] = m[k];
+  if (m.kind === "checklist") out.items = (m.items ?? []).map((i) => ({ id: uid(), text: i.text }));
+  return out;
+}
+const fromBlueprint = (m: Module): Module => ({ ...blueprint(m), ...(m.kind === "progress" ? { current: 0 } : {}) });
+
+/** A module nobody has filled in yet. */
+export function isEmptyModule(m: Module): boolean {
+  switch (m.kind) {
+    case "progress":
+      return !m.current;
+    case "field":
+      return !m.value?.trim();
+    case "status":
+      return !m.status;
+    case "note":
+      return !m.text?.trim();
+    case "checklist":
+      return !(m.items ?? []).some((i) => i.done);
+    case "link":
+      return !m.url;
+    case "rating":
+      return !m.rating;
+    case "image":
+      return !m.file;
+  }
+}
+
+/**
+ * Give a thing this template, adding the template's modules it doesn't have
+ * yet. When it switches from another template, that template's modules that
+ * were never filled in (and the new one doesn't use) are dropped.
+ */
+export function applyTemplate(t: Thing, tpl: Template, previous?: Template) {
+  t.templateId = tpl.id;
+  t.modules ??= [];
+  if (previous && previous.id !== tpl.id)
+    t.modules = t.modules.filter(
+      (m) => !(isEmptyModule(m) && previous.modules.some((b) => sameSlot(b, m)) && !tpl.modules.some((b) => sameSlot(b, m))),
+    );
+  for (const m of tpl.modules) if (!t.modules.some((x) => sameSlot(x, m))) t.modules.push(fromBlueprint(m));
+}
+
+/** Every thing using `fromId` moves to `intoId`; `fromId` disappears. */
+export function mergeTemplates(lib: Library, fromId: string, intoId: string) {
+  for (const t of Object.values(lib.things)) if (t.templateId === fromId) t.templateId = intoId;
+  lib.templates = (lib.templates ?? []).filter((x) => x.id !== fromId);
+}
+export function deleteTemplate(lib: Library, id: string) {
+  for (const t of Object.values(lib.things)) if (t.templateId === id) delete t.templateId;
+  lib.templates = (lib.templates ?? []).filter((x) => x.id !== id);
+}
+
+/** All the words in a module, for search. */
+export const moduleText = (m: Module) =>
+  [m.title, m.key, m.value, m.text, m.unit, m.caption, m.label, m.url, statusLabel(m.status), ...(m.items ?? []).map((i) => i.text)]
+    .filter(Boolean)
+    .join(" ");
+
+/** Short one-line summary of a module (titles, Rediscover…). */
+export function moduleSummary(m: Module): string {
+  switch (m.kind) {
+    case "progress":
+      return `${m.title ? m.title + ": " : ""}${m.current ?? 0}${m.total ? " / " + m.total : ""}${m.unit ? " " + m.unit : ""}`;
+    case "field":
+      return `${m.key || "Field"}: ${m.value ?? ""}`;
+    case "status":
+      return statusLabel(m.status) || "No status";
+    case "note":
+      return (m.text ?? "").split("\n").find((l) => l.trim()) ?? m.title ?? "";
+    case "checklist": {
+      const items = m.items ?? [];
+      return `${m.title ? m.title + ": " : ""}${items.filter((i) => i.done).length} / ${items.length}`;
+    }
+    case "link":
+      return m.label || m.url || "Link";
+    case "rating":
+      return m.rating ? "★".repeat(m.rating) + "☆".repeat(5 - m.rating) : "Not rated";
+    case "image":
+      return m.caption || "Image";
+  }
+}
 
 /** The thing shown by a bubble. A missing thing (should never happen) gets a placeholder. */
 export function th(w: World, nodeId: string): Thing {
@@ -159,8 +311,6 @@ export function th(w: World, nodeId: string): Thing {
 export const thing = (w: World, nodeId: string): Thing =>
   w.lib.things[w.map.nodes[nodeId]?.thingId] ?? { id: "", text: "(missing)" };
 
-export const lifecycleOf = (t: Thing): Lifecycle => t.lifecycle ?? "ongoing";
-
 export const touch = (w: World, id: string) => {
   if (w.map.nodes[id]) th(w, id).touchedAt = nowIso();
 };
@@ -175,6 +325,7 @@ export function nodeOfThing(map: MapDoc, thingId: string): string | undefined {
 export function normalize(w: World) {
   w.lib.links ??= [];
   w.lib.unsorted ??= [];
+  w.lib.templates ??= [];
   for (const id of Object.keys(w.map.nodes)) th(w, id);
   th(w, w.map.rootId).kind = "map";
 }
@@ -211,7 +362,7 @@ export function ensureAreas(lib: Library): Area[] {
 }
 export const areaOfMap = (lib: Library, mapId: string) => (lib.areas ?? []).find((a) => a.mapIds.includes(mapId));
 
-/** Plain-text search over every real thing: title, Where I left off, notes, type fields. */
+/** Plain-text search over every real thing: title, every module, template name. */
 export function search(lib: Library, query: string, limit = 40): Thing[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -219,7 +370,7 @@ export function search(lib: Library, query: string, limit = 40): Thing[] {
   for (const t of Object.values(lib.things)) {
     if (!isReal(t)) continue;
     const title = t.text.toLowerCase();
-    const rest = [t.leftOff, t.notes, ...Object.values(t.fields ?? {}), typeInfo(t.type).label]
+    const rest = [t.notes, ...(t.modules ?? []).map(moduleText), templateOf(lib, t)?.name]
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
@@ -230,7 +381,7 @@ export function search(lib: Library, query: string, limit = 40): Thing[] {
       else if (rest.includes(w)) score += 1;
       else all = false;
     }
-    if (all) scored.push({ t, score: score + (lifecycleOf(t) === "archived" ? -1 : 0) });
+    if (all) scored.push({ t, score: score + (isArchived(t) ? -1 : 0) });
   }
   return scored
     .sort((a, b) => b.score - a.score || (b.t.touchedAt ?? "").localeCompare(a.t.touchedAt ?? ""))
@@ -240,7 +391,7 @@ export function search(lib: Library, query: string, limit = 40): Thing[] {
 
 const DAY_MS = 86400000;
 /**
- * Rediscover: pick up to `n` things worth returning to. Favors Ongoing and
+ * Rediscover: pick up to `n` things worth returning to. Favors In progress and
  * Paused things not touched lately, spreads picks across areas, skips what
  * was just shown, and adds a little randomness. Never looks at deadlines.
  */
@@ -254,15 +405,17 @@ export function pickRediscover(
   const now = Date.now();
   const cands: { t: Thing; score: number; area: string }[] = [];
   for (const t of Object.values(lib.things)) {
-    if (!isReal(t) || exclude.has(t.id) || t.rediscover === "hidden" || t.done || !t.text.trim()) continue;
-    const lc = lifecycleOf(t);
-    if (lc === "archived") continue;
+    if (!isReal(t) || exclude.has(t.id) || t.rediscover === "hidden" || !t.text.trim()) continue;
+    if (isArchived(t)) continue;
+    const st = statusOf(t);
     const idle = t.touchedAt ? (now - Date.parse(t.touchedAt)) / DAY_MS : 30;
     if (idle < 3) continue; // you just saw it
     let score = Math.min(idle, 120) + 10;
-    if (lc === "ongoing" || lc === "paused") score *= 1.5;
-    if (lc === "explored") score *= 0.5;
-    if (t.leftOff) score *= 1.3; // easy to pick back up
+    if (st === "doing" || st === "paused") score *= 1.5;
+    if (st === "want") score *= 1.2;
+    if (st === "done") score *= 0.5;
+    if (st === "dropped") score *= 0.3;
+    if (leftOffOf(t)) score *= 1.3; // easy to pick back up
     if (t.interestedAt && now - Date.parse(t.interestedAt) > 14 * DAY_MS) score *= 1.3;
     if (t.rediscover === "less") score *= 0.25;
     if (t.shownAt && now - Date.parse(t.shownAt) < 2 * DAY_MS) score *= 0.2;
@@ -475,8 +628,14 @@ export function brainDump(w: World, parentId: string, raw: string): number {
 export const NODE_W = 220;
 const COL_GAP = 70;
 const ROW_GAP = 14;
-export const estHeight = (text: string) =>
-  38 + (Math.max(1, Math.ceil((text.length || 1) / 26)) - 1) * 19;
+/** Width and (estimated) height of a bubble: its size, its text and its miniature module. */
+export function bubbleBox(t: Thing): { w: number; h: number } {
+  const si = t.kind ? sizeInfo() : sizeInfo(t.size);
+  const lines = Math.max(1, Math.ceil((t.text.length || 1) / si.chars));
+  const line = Math.round(si.font * 1.35);
+  const mini = !t.kind && pinnedModule(t) ? 24 : 0;
+  return { w: si.w, h: 19 + line * lines + mini };
+}
 
 /** Left-to-right tidy tree layout of the visible part of the map. */
 export function layout(
@@ -486,10 +645,10 @@ export function layout(
 ): Map<string, { x: number; y: number; depth: number }> {
   const pos = new Map<string, { x: number; y: number; depth: number }>();
   let cursor = 0;
-  const place = (id: string, depth: number): number => {
+  const place = (id: string, depth: number, x: number): number => {
     const n = w.map.nodes[id];
-    const h = estHeight(thing(w, id).text);
-    const x = depth * (NODE_W + COL_GAP);
+    const box = bubbleBox(thing(w, id));
+    const h = box.h;
     const kids = n.collapsed ? [] : n.children.filter(visible);
     if (!kids.length) {
       const y = cursor;
@@ -497,12 +656,12 @@ export function layout(
       pos.set(id, { x, y, depth });
       return y + h / 2;
     }
-    const centers = kids.map((k) => place(k, depth + 1));
+    const centers = kids.map((k) => place(k, depth + 1, x + box.w + COL_GAP));
     const c = (centers[0] + centers[centers.length - 1]) / 2;
     pos.set(id, { x, y: c - h / 2, depth });
     return c;
   };
-  place(rootId, 0);
+  place(rootId, 0, 0);
   return pos;
 }
 
