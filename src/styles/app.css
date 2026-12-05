@@ -40,8 +40,18 @@ select.text-field { cursor: pointer; }
 /* ---------------------------------------------------------------- bubbles */
 .mind-node {
   position: relative; display: flex; flex-direction: column; gap: 2px;
-  background: var(--bg); color: var(--on); border-radius: var(--radius-bubble); padding: 14px 18px;
-  border: 1px solid color-mix(in oklab, var(--v) 16%, transparent);
+  /* tinted glass: a soft gradient of the bubble's own color (amounts in tokens.css) */
+  --glass-from: color-mix(in oklab, var(--bg), white var(--glass-lift));
+  --glass-to: color-mix(in oklab, var(--bg), var(--v) var(--glass-deep));
+  background: linear-gradient(var(--glass-angle),
+    color-mix(in oklab, var(--glass-from) var(--glass-alpha), transparent),
+    color-mix(in oklab, var(--bg) var(--glass-alpha), transparent) 55%,
+    color-mix(in oklab, var(--glass-to) var(--glass-alpha), transparent));
+  -webkit-backdrop-filter: blur(var(--glass-blur)); backdrop-filter: blur(var(--glass-blur));
+  color: var(--on); border-radius: var(--radius-bubble); padding: 14px 18px;
+  border: 1px solid color-mix(in oklab, var(--v) 18%, var(--glass-edge));
+  box-shadow: var(--glass-sheen);
+  text-align: center;
   font-weight: 600; letter-spacing: -0.01em; line-height: 1.25;
   outline: 2px solid transparent; outline-offset: 3px;
   transition: box-shadow var(--duration-fast) var(--ease-standard), outline-color var(--duration-fast) var(--ease-standard),
@@ -49,20 +59,20 @@ select.text-field { cursor: pointer; }
 }
 .mind-node.size-s { border-radius: var(--radius-bubble-s); padding: 11px 14px; }
 .mind-node.size-l { border-radius: var(--radius-bubble-l); padding: 18px 22px; }
-.mind-node:hover { box-shadow: var(--shadow-sm); }
+.mind-node:hover { box-shadow: var(--glass-sheen), var(--shadow-sm); }
 .mind-node.selected { outline-color: var(--foreground); }
 .mind-node.drop-target { outline-color: var(--success); outline-width: 3px; }
 .mind-node.link-from { outline-color: var(--c-orange-line); outline-style: dashed; }
 .mind-node.status-paused, .mind-node.status-dropped { opacity: 0.55; }
 .mind-node.status-archived { opacity: 0.35; }
-.mind-node.expanded { opacity: 1 !important; box-shadow: var(--shadow-lg); z-index: 10; }
-.mind-node.dragging { box-shadow: var(--shadow-lg); }
+.mind-node.expanded { opacity: 1 !important; box-shadow: var(--glass-sheen), var(--shadow-lg); z-index: 10; }
+.mind-node.dragging { box-shadow: var(--glass-sheen), var(--shadow-lg); }
 .mind-node.status-done .txt { text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: color-mix(in oklab, var(--on) 40%, transparent); }
 .mind-node .hdl { opacity: 0; pointer-events: none; }
-.mind-node .body { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: break-word; padding-right: 16px; }
+.mind-node .body { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: break-word; padding-inline: 14px; align-items: center; }
 .mind-node .placeholder { opacity: 0.5; font-style: italic; font-weight: 400; }
-.mind-node .edit { width: 100%; font: inherit; border: none; outline: none; resize: none; padding: 0; background: transparent; color: inherit; overflow: hidden; border-radius: 0; }
-.node-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 18px; }
+.mind-node .edit { width: 100%; text-align: center; font: inherit; border: none; outline: none; resize: none; padding: 0; background: transparent; color: inherit; overflow: hidden; border-radius: 0; }
+.node-head { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 18px; }
 .tpl { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--v); }
 .mind-node .tpl.nodrag { cursor: pointer; border-radius: 6px; padding: 1px 4px; margin: -1px -4px; transition: background-color var(--duration-fast) var(--ease-standard); }
 .mind-node .tpl.nodrag:hover { background: color-mix(in oklab, var(--v) 14%, transparent); }
@@ -71,12 +81,18 @@ select.text-field { cursor: pointer; }
 
 /* the main bubble: the map's big idea, flat, in its own color */
 .mind-node.root {
-  background: var(--root); color: var(--on-root); border: none;
+  --glass-from: color-mix(in oklab, var(--root), white var(--glass-root-lift));
+  --glass-to: color-mix(in oklab, var(--root), black var(--glass-root-deep));
+  background: linear-gradient(var(--glass-angle),
+    color-mix(in oklab, var(--glass-from) var(--glass-alpha), transparent),
+    color-mix(in oklab, var(--root) var(--glass-alpha), transparent) 55%,
+    color-mix(in oklab, var(--glass-to) var(--glass-alpha), transparent));
+  color: var(--on-root); border: 1px solid color-mix(in oklab, var(--root), var(--glass-edge) 40%);
   min-width: 180px; max-width: 320px; padding: 22px 28px; border-radius: 22px;
   font-family: var(--font-display); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--glass-sheen), var(--shadow-sm);
 }
-.mind-node.root:hover { box-shadow: var(--shadow-md); }
+.mind-node.root:hover { box-shadow: var(--glass-sheen), var(--shadow-md); }
 .mind-node.root .body { padding: 0; }
 .mind-node.root .edit { min-width: 120px; color: var(--on-root); }
 .mind-node.root .edit::placeholder { color: color-mix(in oklab, var(--on-root) 60%, transparent); }

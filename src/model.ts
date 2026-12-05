@@ -118,10 +118,13 @@ export type World = { map: MapDoc; lib: Library };
 
 /**
  * Bubble tones (keys are stored in the data). The real colors live in
- * styles.css as --c-<key> (card), --c-<key>-on (text), --c-<key>-v (accent)
+ * styles/tokens.css as --c-<key> (card), --c-<key>-on (text), --c-<key>-v (accent)
  * and --c-<key>-line (connecting line), per light/dark theme.
  */
-export const COLOR_KEYS = ["blue", "green", "yellow", "orange", "pink", "purple", "gray"] as const;
+export const COLOR_KEYS = [
+  "blue", "sky", "cyan", "teal", "green", "lime", "yellow", "orange", "coral", "red",
+  "pink", "fuchsia", "purple", "indigo", "brown", "slate", "gray",
+] as const;
 export const DEFAULT_TONE = "blue";
 export const COLORS: Record<string, { bg: string; border: string }> = Object.fromEntries(
   COLOR_KEYS.map((k) => [k, { bg: `var(--c-${k})`, border: `var(--c-${k}-v)` }]),

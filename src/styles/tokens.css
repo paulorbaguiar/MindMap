@@ -68,6 +68,30 @@
   --c-pink: #fbdde6;   --c-pink-on: #3e0021;   --c-pink-v: #b8306a;   --c-pink-line: #df7ba2;
   --c-purple: #eedffb; --c-purple-on: #2c0a46; --c-purple-v: #7b45b5; --c-purple-line: #ac84d8;
   --c-gray: #e8e8ea;   --c-gray-on: #1b1b1f;   --c-gray-v: #5d5e66;   --c-gray-line: #a2a3aa;
+  /* extra tones (same recipe in OKLCH: soft card, deep text, accent, line) */
+  --c-red: oklch(0.925 0.055 25); --c-red-on: oklch(0.24 0.08 25); --c-red-v: oklch(0.52 0.16 25); --c-red-line: oklch(0.72 0.13 25);
+  --c-coral: oklch(0.925 0.055 40); --c-coral-on: oklch(0.24 0.08 40); --c-coral-v: oklch(0.52 0.16 40); --c-coral-line: oklch(0.72 0.13 40);
+  --c-lime: oklch(0.925 0.055 125); --c-lime-on: oklch(0.24 0.08 125); --c-lime-v: oklch(0.52 0.16 125); --c-lime-line: oklch(0.72 0.13 125);
+  --c-teal: oklch(0.925 0.055 185); --c-teal-on: oklch(0.24 0.08 185); --c-teal-v: oklch(0.52 0.16 185); --c-teal-line: oklch(0.72 0.13 185);
+  --c-cyan: oklch(0.925 0.055 210); --c-cyan-on: oklch(0.24 0.08 210); --c-cyan-v: oklch(0.52 0.16 210); --c-cyan-line: oklch(0.72 0.13 210);
+  --c-sky: oklch(0.925 0.055 235); --c-sky-on: oklch(0.24 0.08 235); --c-sky-v: oklch(0.52 0.16 235); --c-sky-line: oklch(0.72 0.13 235);
+  --c-indigo: oklch(0.925 0.055 275); --c-indigo-on: oklch(0.24 0.08 275); --c-indigo-v: oklch(0.52 0.16 275); --c-indigo-line: oklch(0.72 0.13 275);
+  --c-fuchsia: oklch(0.925 0.055 330); --c-fuchsia-on: oklch(0.24 0.08 330); --c-fuchsia-v: oklch(0.52 0.16 330); --c-fuchsia-line: oklch(0.72 0.13 330);
+  --c-brown: oklch(0.925 0.025 60); --c-brown-on: oklch(0.24 0.036 60); --c-brown-v: oklch(0.52 0.072 60); --c-brown-line: oklch(0.72 0.059 60);
+  --c-slate: oklch(0.925 0.017 250); --c-slate-on: oklch(0.24 0.024 250); --c-slate-v: oklch(0.52 0.048 250); --c-slate-line: oklch(0.72 0.039 250);
+
+  /* bubble glass: every bubble is its own color as soft tinted glass.
+     lift = white mixed into the top-left, deep = accent mixed into the bottom-right,
+     alpha = how solid the fill is, sheen = the thin light edge on top */
+  --glass-angle: 120deg;
+  --glass-lift: 42%;
+  --glass-deep: 16%;
+  --glass-alpha: 88%;
+  --glass-blur: 12px;
+  --glass-edge: oklch(1 0 0 / 0.55);
+  --glass-sheen: inset 0 1px 0 oklch(1 0 0 / 0.7), inset 0 -1px 0 oklch(0 0 0 / 0.03);
+  --glass-root-lift: 22%;
+  --glass-root-deep: 14%;
 
   /* shadows */
   --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.05);
@@ -113,6 +137,14 @@
 
   --c-blue-line: #9fb4ff; --c-green-line: #7ee0a3; --c-yellow-line: #f2c94c; --c-orange-line: #ffb68a;
   --c-pink-line: #ff9cc0; --c-purple-line: #d3a8ff; --c-gray-line: #a5a6b2;
+  --c-red-line: oklch(0.82 0.12 25); --c-coral-line: oklch(0.82 0.12 40); --c-lime-line: oklch(0.82 0.12 125); --c-teal-line: oklch(0.82 0.12 185); --c-cyan-line: oklch(0.82 0.12 210);
+  --c-sky-line: oklch(0.82 0.12 235); --c-indigo-line: oklch(0.82 0.12 275); --c-fuchsia-line: oklch(0.82 0.12 330); --c-brown-line: oklch(0.82 0.054 60); --c-slate-line: oklch(0.82 0.036 250);
+
+  --glass-lift: 30%;
+  --glass-deep: 12%;
+  --glass-alpha: 92%;
+  --glass-edge: oklch(1 0 0 / 0.35);
+  --glass-sheen: inset 0 1px 0 oklch(1 0 0 / 0.55), inset 0 -1px 0 oklch(0 0 0 / 0.08);
 
   --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.3);
   --shadow-sm: 0 1px 3px oklch(0 0 0 / 0.35);
