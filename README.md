@@ -153,3 +153,10 @@ outward in its branch's direction (`place()` in `model.ts`). Adding re-flows the
 Dragging only re-parents (drop on a bubble with room) or, for a main branch, moves it to another side.
 A brain dump that doesn't fit sends the rest to Unsorted. The main bubble has no glow and its color is
 picked in Details.
+
+## v0.9.1: quieter bubbles
+
+- The + and collapse controls are small and only appear when the pointer comes near a bubble. A collapsed branch keeps a small "+N" pill.
+- Each side of the main bubble collapses on its own (stored as `hiddenSides` on the root).
+- Bubbles show only their category and name; module previews live in the card.
+- An open card sits beside its bubble, and the rest of the map blurs back until it closes (click the canvas to close).

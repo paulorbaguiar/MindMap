@@ -96,6 +96,8 @@ export type MNode = {
   kind?: "inbox";
   /** for a child of the map's main bubble: which side of it the bubble grows from */
   side?: Side;
+  /** on the map's main bubble: sides whose bubbles are folded away */
+  hiddenSides?: Side[];
   /** legacy (before v0.9): where the user dropped this bubble. Ignored: the layout is automatic. */
   x?: number;
   y?: number;
@@ -660,8 +662,7 @@ export function bubbleBox(t: Thing): { w: number; h: number } {
   const lines = Math.max(1, Math.ceil(len / si.chars));
   const line = Math.round(si.font * 1.25);
   const label = t.templateId ? 20 : 0;
-  const mini = pinnedModule(t) ? 30 : 0;
-  return { w: si.w, h: 30 + label + line * lines + mini };
+  return { w: si.w, h: 30 + label + line * lines };
 }
 
 // ---- Flower layout (v0.9) ------------------------------------------------
@@ -821,7 +822,8 @@ export function place(w: World, rootId: string, visible: (id: string) => boolean
   const kids = root.children.filter(visible);
   // the map's main bubble flowers out on four sides; a focused bubble grows to the right
   const sideOf = root.parentId ? new Map(kids.map((k) => [k, "r" as Side])) : rootSides(w.map, rootId);
-  const group = (sd: Side) => kids.filter((k) => sideOf.get(k) === sd);
+  const hiddenSides = root.parentId ? [] : (root.hiddenSides ?? []);
+  const group = (sd: Side) => (hiddenSides.includes(sd) ? [] : kids.filter((k) => sideOf.get(k) === sd));
   const boxes: Partial<Record<Side, Box>> = {};
   for (const sd of ["r", "l"] as Side[]) {
     const ids = group(sd);
