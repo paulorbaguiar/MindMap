@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { DUR, navTransition, reducedMotion, revealFrom, spring, usePresence } from "./motion";
+import { animate, type AnimationPlaybackControls } from "motion";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { dur, exit, fade, navigating, navTransition, reducedMotion, revealFrom, spring } from "./lib/motion";
+import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { Separator } from "@/components/ui/separator";
+import { Modal } from "@/components/Modal";
+import { cn } from "@/lib/utils";
+import { Brain, ChevronRight, Compass, Ellipsis, Layers, Monitor, Moon, PenLine, Plus, Search, Sparkles, Sun, X } from "lucide-react";
+import { TreeEdge } from "./MapEdge";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -68,6 +77,7 @@ import { MindNode, UICtx, type MindFlowNode, type UIState } from "./MindNode";
 import { Atlas, CaptureBox, Rediscover, rediscoverPatch, SearchBox, ThingCard, type RediscoverAction } from "./Views";
 
 const nodeTypes = { mind: MindNode };
+const edgeTypes = { tree: TreeEdge };
 const LAST_KEY = "mindmap:lastMap";
 const HIDE_TAGS_KEY = "mindmap:hideTags";
 const THEME_KEY = "mindmap:theme";
@@ -90,13 +100,11 @@ function useTheme(): [ThemePref, "light" | "dark", (p: ThemePref, from?: { x: nu
     return () => mq.removeEventListener("change", on);
   }, [mq]);
   const resolved = pref === "system" ? (sysDark ? "dark" : "light") : pref;
-  useEffect(() => {
-    document.documentElement.dataset.theme = resolved;
-  }, [resolved]);
+  useEffect(() => applyTheme(resolved), [resolved]);
   const set = (p: ThemePref, from?: { x: number; y: number }) => {
     const apply = () => {
       flushSync(() => setPref(p));
-      document.documentElement.dataset.theme = p === "system" ? (mq.matches ? "dark" : "light") : p;
+      applyTheme(p === "system" ? (mq.matches ? "dark" : "light") : p);
     };
     const next = p === "system" ? (mq.matches ? "dark" : "light") : p;
     if (from && next !== resolved) revealFrom(from.x, from.y, apply);
@@ -106,6 +114,12 @@ function useTheme(): [ThemePref, "light" | "dark", (p: ThemePref, from?: { x: nu
     } catch {}
   };
   return [pref, resolved, set];
+}
+/** Light or dark on <html>: the `dark` class is what the tokens (and shadcn) look for. */
+function applyTheme(t: "light" | "dark") {
+  const html = document.documentElement;
+  html.classList.toggle("dark", t === "dark");
+  html.dataset.theme = t;
 }
 const readFlag = (key: string) => {
   try {
@@ -359,100 +373,164 @@ export default function App() {
     },
   };
 
+  const screenIn = navigating() || splash.phase !== "gone" ? false : { opacity: 0, y: 14 };
+  const navItem = (on: boolean) =>
+    cn(
+      "h-10 w-full justify-start gap-3 rounded-lg px-3 text-[14px] font-medium text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+      on && "bg-sidebar-accent font-semibold text-sidebar-foreground",
+    );
+
   return (
-    <>
-    {splash.phase !== "gone" && <Splash phase={splash.phase} onSkip={splash.skip} />}
-    <div className={"app" + (splash.phase === "leaving" ? " app-enter" : splash.phase === "show" ? " app-waiting" : "")}>
-      <aside className="sidebar">
-        <div className="brand">
-          <Logo size={34} gap="var(--surface-1)" />
+    <MotionConfig reducedMotion="user">
+    <AnimatePresence>{splash.phase !== "gone" && <Splash key="splash" phase={splash.phase} onSkip={splash.skip} />}</AnimatePresence>
+    <motion.div
+      className="app flex h-full bg-background"
+      initial={splash.phase === "show" ? { opacity: 0, scale: 0.94, filter: "blur(8px)" } : false}
+      animate={
+        splash.phase === "show"
+          ? { opacity: 0, scale: 0.94, filter: "blur(8px)" }
+          : { opacity: 1, scale: 1, filter: "blur(0px)", transitionEnd: { filter: "none" } }
+      }
+      transition={{ ...spring.gentle, opacity: fade(dur.slow), filter: fade(dur.slow) }}
+    >
+      <aside className="z-[2] flex w-64 shrink-0 flex-col gap-1 overflow-hidden border-r border-sidebar-border bg-sidebar px-3 pt-4 pb-3 text-sidebar-foreground">
+        <div className="flex cursor-default items-center gap-2.5 px-2 pt-1 pb-4 font-display text-xl font-bold tracking-tight">
+          <Logo size={30} interactive gap="var(--sidebar)" />
           MindMap
         </div>
-        <button className="fab-extended" onClick={() => setCaptureOpen(true)} title="Quick capture into Unsorted">
-          <span className="ic">✎</span> Capture <kbd>⌘N</kbd>
-        </button>
-        <nav className="side-nav">
-          <button className={view === "atlas" ? "on" : ""} onClick={() => goView("atlas")}>
-            <span className="ic">◉</span> Atlas <kbd>⌘1</kbd>
-          </button>
-          <button className={view === "rediscover" ? "on" : ""} onClick={() => goView("rediscover")}>
-            <span className="ic">✺</span> Rediscover <kbd>⌘2</kbd>
-          </button>
-          <button onClick={() => (editorApi.current?.flush().then(refreshPlaces), setSearchOpen(true))}>
-            <span className="ic">⌕</span> Search <kbd>⌘K</kbd>
-          </button>
-          <button onClick={() => setTemplatesOpen(true)}>
-            <span className="ic">◈</span> Categories
-          </button>
+        <Button
+          data-ripple
+          className="mx-1 mb-3 h-11 justify-start gap-2.5 rounded-xl px-4 text-[14px] shadow-sm"
+          onClick={() => setCaptureOpen(true)}
+          title="Quick capture into Unsorted"
+        >
+          <PenLine /> Capture <Kbd className="ml-auto bg-primary-foreground/15 text-primary-foreground">⌘N</Kbd>
+        </Button>
+        <nav className="flex flex-col gap-0.5">
+          <Button data-ripple variant="ghost" className={navItem(view === "atlas")} onClick={() => goView("atlas")}>
+            <Compass /> Atlas <Kbd className="ml-auto">⌘1</Kbd>
+          </Button>
+          <Button data-ripple variant="ghost" className={navItem(view === "rediscover")} onClick={() => goView("rediscover")}>
+            <Sparkles /> Rediscover <Kbd className="ml-auto">⌘2</Kbd>
+          </Button>
+          <Button data-ripple variant="ghost" className={navItem(false)} onClick={() => (editorApi.current?.flush().then(refreshPlaces), setSearchOpen(true))}>
+            <Search /> Search <Kbd className="ml-auto">⌘K</Kbd>
+          </Button>
+          <Button data-ripple variant="ghost" className={navItem(false)} onClick={() => setTemplatesOpen(true)}>
+            <Layers /> Categories
+          </Button>
         </nav>
-        <div className="side-maps">
+        <div className="mt-1.5 min-h-[60px] flex-1 overflow-auto">
           {mapGroups.map((g) => (
             <section key={g.id}>
-              <div className="side-sec">{g.name}</div>
-              <ul>
-                {g.maps.map((m) => (
-                  <li key={m.id} className={view === "map" && m.id === world?.map.id ? "active" : ""}>
-                    <span className="map-title" data-morph onClick={() => (view !== "map" || m.id !== world?.map.id) && open(m.id)}>
-                      <svg className="map-shape" viewBox="0 0 100 100" aria-hidden>
-                        <path d={shapeFor(m.id)} />
-                      </svg>
-                      {m.title || "Untitled"}
-                    </span>
-                    <button className="del" title="Delete map" onClick={() => del(m)}>
-                      ×
-                    </button>
-                  </li>
-                ))}
+              <div className="mx-3 mt-4 mb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{g.name}</div>
+              <ul className="m-0 list-none p-0">
+                {g.maps.map((m) => {
+                  const active = view === "map" && m.id === world?.map.id;
+                  return (
+                    <li key={m.id} className="group relative flex items-center rounded-lg pr-1.5">
+                      {active && <motion.div layoutId="side-active" className="absolute inset-0 rounded-lg bg-sidebar-accent" transition={spring.snappy} />}
+                      <span
+                        className={cn(
+                          "relative flex flex-1 cursor-pointer items-center gap-2.5 truncate rounded-lg px-3 py-2 text-[14px] text-sidebar-foreground/75 transition-colors group-hover:text-sidebar-foreground",
+                          !active && "group-hover:bg-sidebar-accent/60",
+                          active && "font-semibold text-sidebar-foreground",
+                        )}
+                        data-morph
+                        onClick={() => (view !== "map" || m.id !== world?.map.id) && open(m.id)}
+                      >
+                        <svg className="size-4 shrink-0 fill-muted-foreground" viewBox="0 0 100 100" aria-hidden>
+                          <path d={shapeFor(m.id)} />
+                        </svg>
+                        <span className="truncate">{m.title || "Untitled"}</span>
+                      </span>
+                      <button
+                        className="invisible relative px-1.5 text-muted-foreground group-hover:visible hover:text-foreground"
+                        title="Delete map"
+                        onClick={() => del(m)}
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ))}
-          <button className="text-btn new-map" onClick={() => createMap()}>
-            + New map
-          </button>
+          <Button variant="ghost" size="sm" className="mx-1 mt-1.5 text-muted-foreground" onClick={() => createMap()}>
+            <Plus /> New map
+          </Button>
         </div>
-        <div className="unsorted-box" id="unsorted">
-          <div className="unsorted-head">
-            Unsorted <span className="count" key={unsorted.length}>{unsorted.length}</span>
+        <div className="flex max-h-[34%] flex-col gap-1.5 rounded-xl border bg-card p-3" id="unsorted">
+          <div className="flex items-center justify-between text-[14px] font-semibold">
+            Unsorted
+            <motion.span
+              key={unsorted.length}
+              className="rounded-full bg-primary px-2 text-xs leading-5 text-primary-foreground"
+              initial={{ scale: 0.6 }}
+              animate={{ scale: 1 }}
+              transition={spring.snappy}
+            >
+              {unsorted.length}
+            </motion.span>
           </div>
           {unsorted.length === 0 ? (
-            <p className="side-hint">Everything you capture with ⌘N lands here. Drag it onto a map later.</p>
+            <p className="m-0 text-[13px] leading-snug text-muted-foreground">Everything you capture with ⌘N lands here. Drag it onto a map later.</p>
           ) : (
-            <ul className="unsorted">
-              {unsorted.map((t) => (
-                <li
-                  key={t.id}
-                  draggable
-                  title={view === "map" ? "Drag onto the map (or onto a bubble) to place it" : "Click to open"}
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData(THING_MIME, t.id);
-                    e.dataTransfer.effectAllowed = "copyMove";
-                  }}
-                  onClick={() => setCardId(t.id)}
-                >
-                  {t.text || "(empty)"}
-                </li>
-              ))}
+            <ul className="m-0 flex list-none flex-col gap-1 overflow-auto p-0">
+              <AnimatePresence initial={false}>
+                {unsorted.map((t) => (
+                  <motion.li
+                    key={t.id}
+                    layout
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.9, transition: exit() }}
+                    transition={spring.default}
+                    className="cursor-grab rounded-md bg-muted px-3 py-2 text-[13px] font-medium transition-colors hover:bg-accent"
+                    draggable
+                    title={view === "map" ? "Drag onto the map (or onto a bubble) to place it" : "Click to open"}
+                    onDragStart={(e) => {
+                      const ev = e as unknown as React.DragEvent;
+                      ev.dataTransfer.setData(THING_MIME, t.id);
+                      ev.dataTransfer.effectAllowed = "copyMove";
+                    }}
+                    onClick={() => setCardId(t.id)}
+                  >
+                    {t.text || "(empty)"}
+                  </motion.li>
+                ))}
+              </AnimatePresence>
             </ul>
           )}
         </div>
-        <div className="theme-switch" role="group" aria-label="Theme">
+        <div className="relative mt-2.5 flex gap-0.5 rounded-lg bg-muted p-1" role="group" aria-label="Theme">
           {(
             [
-              ["light", "☀︎", "Light"],
-              ["system", "◐", "Follow the Mac"],
-              ["dark", "☾", "Dark"],
+              ["light", Sun, "Light"],
+              ["system", Monitor, "Follow the Mac"],
+              ["dark", Moon, "Dark"],
             ] as const
-          ).map(([k, icon, label]) => (
-            <button key={k} className={themePref === k ? "on" : ""} title={label} onClick={(e) => setThemePref(k, { x: e.clientX, y: e.clientY })}>
-              {icon}
+          ).map(([k, Icon, label]) => (
+            <button
+              key={k}
+              className={cn(
+                "relative flex h-7 flex-1 items-center justify-center rounded-md text-muted-foreground transition-colors",
+                themePref === k && "text-foreground",
+              )}
+              title={label}
+              onClick={(e) => setThemePref(k, { x: e.clientX, y: e.clientY })}
+            >
+              {themePref === k && <motion.span layoutId="theme-on" className="absolute inset-0 rounded-md bg-background shadow-xs" transition={spring.snappy} />}
+              <Icon className="relative size-4" />
             </button>
           ))}
         </div>
       </aside>
-      <main className="main">
-        {error && <div className="error">{error}</div>}
+      <main className="main relative flex min-w-0 flex-1 flex-col">
+        {error && <div className="bg-destructive/10 px-4 py-2.5 font-medium text-destructive">{error}</div>}
         {view === "map" && world && (
-          <div className="screen" key={"map:" + world.map.id}>
+          <motion.div className="screen relative flex min-h-0 flex-1 flex-col" key={"map:" + world.map.id} initial={screenIn} animate={{ opacity: 1, y: 0 }} transition={spring.default}>
           <ReactFlowProvider>
             <Editor
               initial={world}
@@ -471,10 +549,10 @@ export default function App() {
               areaName={(lib && areaOfMap(lib, world.map.id)?.name) || ""}
             />
           </ReactFlowProvider>
-          </div>
+          </motion.div>
         )}
         {view === "atlas" && lib && rediscoverProps && (
-          <div className="screen" key="atlas">
+          <motion.div className="screen relative flex min-h-0 flex-1 flex-col" key="atlas" initial={screenIn} animate={{ opacity: 1, y: 0 }} transition={spring.default}>
           <Atlas
             areas={lib.areas ?? []}
             maps={maps}
@@ -487,22 +565,23 @@ export default function App() {
             setAreas={(fn) => mutateLib((l) => fn(ensureAreas(l)))}
             onShowUnsorted={() => document.getElementById("unsorted")?.scrollIntoView({ behavior: "smooth" })}
           />
-          </div>
+          </motion.div>
         )}
         {view === "rediscover" && rediscoverProps && (
-          <div className="screen" key="rediscover">
+          <motion.div className="screen relative flex min-h-0 flex-1 flex-col" key="rediscover" initial={screenIn} animate={{ opacity: 1, y: 0 }} transition={spring.default}>
             <Rediscover {...rediscoverProps} />
-          </div>
+          </motion.div>
         )}
       </main>
-      {captureOpen && <CaptureBox onAdd={doCapture} onClose={() => setCaptureOpen(false)} />}
-      {searchOpen && lib && (
-        <SearchBox lib={lib} maps={maps} whereIs={whereIs} onPick={openThing} onClose={() => setSearchOpen(false)} />
-      )}
-      {templatesOpen && lib && <TemplateManager lib={lib} mutate={mutateLib} onClose={() => setTemplatesOpen(false)} />}
-      {card && lib && (
+      <AnimatePresence>
+        {captureOpen && <CaptureBox key="capture" onAdd={doCapture} onClose={() => setCaptureOpen(false)} />}
+        {searchOpen && lib && (
+          <SearchBox key="search" lib={lib} maps={maps} whereIs={whereIs} onPick={openThing} onClose={() => setSearchOpen(false)} />
+        )}
+        {templatesOpen && lib && <TemplateManager key="templates" lib={lib} mutate={mutateLib} onClose={() => setTemplatesOpen(false)} />}
+        {card && lib && (
         <ThingCard
-          key={card.id}
+          key={"card:" + card.id}
           thing={card}
           lib={lib}
           maps={maps}
@@ -530,9 +609,10 @@ export default function App() {
           }}
           onClose={() => setCardId(null)}
         />
-      )}
-    </div>
-    </>
+        )}
+      </AnimatePresence>
+    </motion.div>
+    </MotionConfig>
   );
 }
 
@@ -619,7 +699,6 @@ function Editor({
   const [dumpOpen, setDumpOpen] = useState(false);
   /** the Details sheet (template, size, color, links, other maps) */
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const details = usePresence(detailsOpen, DUR.exit);
   const [moreOpen, setMoreOpen] = useState<{ x: number; y: number } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
@@ -739,10 +818,10 @@ function Editor({
 
   const [nodes, setNodes, onNodesChange] = useNodesState<MindFlowNode>([]);
   const [syncTick, setSyncTick] = useState(0);
-  const tweenRef = useRef(0);
+  const tweenRef = useRef<AnimationPlaybackControls | null>(null);
   const lastViewRoot = useRef<string | null>(null);
   const [leavingEdges, setLeavingEdges] = useState<Edge[]>([]);
-  useEffect(() => () => cancelAnimationFrame(tweenRef.current), []);
+  useEffect(() => () => tweenRef.current?.stop(), []);
   useEffect(() => {
     const out: MindFlowNode[] = [];
     const linkCounts = new Map<string, number>();
@@ -840,7 +919,7 @@ function Editor({
       // ring by ring outward from where the branch starts, a touch apart within a ring
       fresh.forEach((nd, k) => {
         const ring = (positions.get(nd.id)?.depth ?? 0) - d0;
-        nd.style = { "--d": Math.min(ring * 90 + (k % 6) * 14, 520) + "ms" } as React.CSSProperties;
+        nd.data.enterDelay = Math.min(ring * 90 + (k % 6) * 14, 520);
       });
     }
     // bubbles that went away stay a moment to leave: folded ones slide back into
@@ -860,12 +939,12 @@ function Editor({
           selectable: false,
           zIndex: -1,
           position: into ?? nd.position,
-          data: { ...nd.data, expanded: false },
+          data: { ...nd.data, expanded: false, leaving: into ? "folding" : "popping" },
         });
         if (into) from.set(nd.id, nd.position);
         moves = true;
       }
-    cancelAnimationFrame(tweenRef.current);
+    tweenRef.current?.stop();
     if (!moves) {
       setNodes(out);
       return;
@@ -875,28 +954,26 @@ function Editor({
       setLeavingEdges(
         rf
           .getEdges()
-          .filter((e) => gone.has(e.target) && String(e.className ?? "").includes("tree-edge"))
-          .map((e) => ({ ...e, className: "tree-edge edge-leaving" })),
+          .filter((e) => gone.has(e.target) && e.type === "tree")
+          .map((e) => ({ ...e, data: { leaving: true } })),
       );
-      window.setTimeout(() => setLeavingEdges([]), DUR.default);
+      window.setTimeout(() => setLeavingEdges([]), dur.base * 1000 + 40);
     }
+    // one spring drives every bubble from where it was to where it goes
     const all = [...out, ...ghosts].sort(byPrev);
-    const t0 = performance.now();
-    const step = (now: number) => {
-      const k = Math.min(1, (now - t0) / DUR.default);
-      const e = spring(k);
-      setNodes(
-        k >= 1
-          ? out
-          : all.map((nd) => {
-              const f = from.get(nd.id);
-              if (!f) return nd;
-              return { ...nd, position: { x: f.x + (nd.position.x - f.x) * e, y: f.y + (nd.position.y - f.y) * e } };
-            }),
-      );
-      if (k < 1) tweenRef.current = requestAnimationFrame(step);
-    };
-    tweenRef.current = requestAnimationFrame(step);
+    const at = (e: number) =>
+      all.map((nd) => {
+        const f = from.get(nd.id);
+        if (!f) return nd;
+        return { ...nd, position: { x: f.x + (nd.position.x - f.x) * e, y: f.y + (nd.position.y - f.y) * e } };
+      });
+    setNodes(at(0));
+    tweenRef.current = animate(0, 1, {
+      ...spring.default,
+      restDelta: 0.001,
+      onUpdate: (e) => setNodes(at(e)),
+      onComplete: () => setNodes(out), // the ghosts have played their exit by now
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positions, w, doc, links, viewRoot, setNodes, syncTick, expanded]);
 
@@ -918,7 +995,7 @@ function Editor({
           sourceHandle: sh,
           target: id,
           targetHandle: th,
-          type: "default",
+          type: "tree",
           className: "tree-edge",
           selectable: false,
           style: {
@@ -945,11 +1022,11 @@ function Editor({
         selectable: false,
         interactionWidth: 14,
         label: "×",
-        labelStyle: { fill: "var(--on-surface-v)", fontWeight: 700, fontSize: 15, cursor: "pointer" },
-        labelBgStyle: { fill: "var(--surface-3)" },
+        labelStyle: { fill: "var(--muted-foreground)", fontWeight: 600, fontSize: 14, cursor: "pointer" },
+        labelBgStyle: { fill: "var(--muted)" },
         labelBgPadding: [6, 2],
         labelBgBorderRadius: 10,
-        style: { stroke: "var(--outline)", strokeWidth: 3, strokeDasharray: "0.5 9", strokeLinecap: "round", cursor: "pointer" },
+        style: { stroke: "var(--muted-foreground)", strokeWidth: 3, strokeDasharray: "0.5 9", strokeLinecap: "round", cursor: "pointer" },
       });
     }
     // lines of bubbles on their way out fade with them
@@ -1216,7 +1293,7 @@ function Editor({
     else if (left < box.left + 24) dx = box.left + 24 - left;
     if (!dx && !dy) return;
     const v = rf.getViewport();
-    rf.setViewport({ x: v.x + dx, y: v.y + dy, zoom: v.zoom }, { duration: DUR.slow });
+    rf.setViewport({ x: v.x + dx, y: v.y + dy, zoom: v.zoom }, { duration: dur.slow * 1000 });
   };
 
   /** Does this thing also sit on another map? (Then removing it here keeps it.) */
@@ -1613,45 +1690,76 @@ function Editor({
   for (let c: string | null = viewRoot; c; c = doc.nodes[c].parentId) crumbs.unshift({ id: c, text: thing(w, c).text });
   const saveLabel = { saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes", error: "Save failed!" }[saveState];
 
+  const floating = "rounded-xl border bg-card/90 text-card-foreground shadow-md backdrop-blur-md";
+  const toolBtn = (on?: boolean) =>
+    cn("h-10 rounded-lg px-3.5 text-[14px] font-medium", on && "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground");
+
   return (
     <UICtx.Provider value={ui}>
-      <div className="work">
-        <header className="topbar">
-          <div className="crumbs">
+      <div className="work relative min-h-0 flex-1 overflow-hidden">
+        <header className="pointer-events-none absolute top-4 right-5 left-5 z-[6] flex items-center gap-3 [&>*]:pointer-events-auto">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
             {crumbs.map((c, i) => (
-              <span key={c.id} className="crumb-wrap">
-                {i > 0 && <span className="sep">›</span>}
+              <span key={c.id} className="flex items-center gap-1">
+                {i > 0 && <ChevronRight className="size-4 text-muted-foreground" />}
                 <button
-                  className={"crumb" + (c.id === viewRoot ? " current" : "")}
+                  className={cn(
+                    "rounded-md px-1.5 py-0.5 text-[15px] font-medium text-muted-foreground transition-colors hover:text-foreground",
+                    c.id === viewRoot && "font-display text-[28px] font-bold tracking-tight text-foreground",
+                  )}
                   onClick={() => setFocusId(c.id === doc.rootId ? null : c.id)}
                 >
                   {c.text || "(empty)"}
                 </button>
               </span>
             ))}
-            {areaName && !focusId && <span className="area-chip">{areaName}</span>}
+            {areaName && !focusId && (
+              <span className="ml-1.5 rounded-full border bg-card px-3 py-1 text-[13px] font-medium text-muted-foreground">{areaName}</span>
+            )}
             {focusId && (
-              <button className="chip-btn" onClick={() => setFocusId(null)}>
+              <Button variant="secondary" size="sm" onClick={() => setFocusId(null)}>
                 Exit focus (Esc)
-              </button>
+              </Button>
             )}
           </div>
-          <button className="search-pill" onClick={onSearch}>
-            <span>⌕</span> Search & commands <kbd>⌘K</kbd>
+          <button
+            className={cn(floating, "ml-auto flex h-11 w-80 items-center gap-2.5 px-4 text-[14px] text-muted-foreground transition-colors hover:text-foreground")}
+            onClick={onSearch}
+          >
+            <Search className="size-4" /> Search & commands <Kbd className="ml-auto">⌘K</Kbd>
           </button>
-          <span className={"save-badge " + saveState} title={saveLabel}>
+          <motion.span
+            key={saveState === "saved" ? "saved" : saveState === "error" ? "error" : "busy"}
+            className={cn(
+              floating,
+              "grid size-11 shrink-0 place-items-center text-base font-bold",
+              saveState === "saved" && "text-success",
+              saveState === "error" && "border-destructive/40 bg-destructive/10 text-destructive",
+              (saveState === "saving" || saveState === "unsaved") && "text-muted-foreground",
+            )}
+            title={saveLabel}
+            initial={{ scale: 0.8 }}
+            animate={{ scale: 1 }}
+            transition={spring.snappy}
+          >
             {saveState === "error" ? "!" : saveState === "saved" ? "✓" : "…"}
-          </span>
+          </motion.span>
         </header>
         {allTags.length > 0 && (
-          <div className="tagbar">
+          <div className="pointer-events-none absolute top-[76px] right-5 left-5 z-[5] flex flex-wrap gap-1.5 [&>*]:pointer-events-auto">
             {allTags.map(([t, c]) => (
-              <span key={t} className={"filter-chip" + (activeTags.includes(t) ? " on" : "")}>
-                <span onClick={() => ui.toggleTag(t)}>
-                  #{t} <small>{c}</small>
+              <span
+                key={t}
+                className={cn(
+                  "inline-flex items-center gap-0.5 rounded-md border bg-card py-0.5 pr-1 pl-3 text-[13px] font-medium text-muted-foreground transition-colors",
+                  activeTags.includes(t) && "border-transparent bg-primary text-primary-foreground",
+                )}
+              >
+                <span className="cursor-pointer" onClick={() => ui.toggleTag(t)}>
+                  #{t} <small className="opacity-65">{c}</small>
                 </span>
                 <button
-                  className="tag-x"
+                  className="px-1.5 opacity-50 hover:opacity-100"
                   title={`Remove #${t} from every bubble`}
                   onClick={() => {
                     if (!confirm(`Remove #${t} from ${c} bubble(s)? (Undo with ⌘Z)`)) return;
@@ -1664,25 +1772,31 @@ function Editor({
               </span>
             ))}
             {activeTags.length > 0 && (
-              <button className="chip-btn" onClick={() => setActiveTags([])}>
+              <Button variant="secondary" size="xs" className="h-7" onClick={() => setActiveTags([])}>
                 Clear
-              </button>
+              </Button>
             )}
           </div>
         )}
-        {notice && (
-          <div className="snackbar notice" key={notice}>
-            {notice}
-          </div>
-        )}
-        {linkFrom && doc.nodes[linkFrom] && (
-          <div className="snackbar">
-            Click another bubble to link it with <b>{thing(w, linkFrom).text || "(empty)"}</b>. Clicking a linked one unlinks it.
-            <button onClick={() => setLinkFrom(null)}>Cancel</button>
-          </div>
-        )}
+        <AnimatePresence>
+          {notice && (
+            <Snackbar key={"notice:" + notice} bottom>
+              {notice}
+            </Snackbar>
+          )}
+          {linkFrom && doc.nodes[linkFrom] && (
+            <Snackbar key="linking">
+              <span>
+                Click another bubble to link it with <b>{thing(w, linkFrom).text || "(empty)"}</b>. Clicking a linked one unlinks it.
+              </span>
+              <Button variant="ghost" size="sm" className="text-background hover:bg-background/15 hover:text-background" onClick={() => setLinkFrom(null)}>
+                Cancel
+              </Button>
+            </Snackbar>
+          )}
+        </AnimatePresence>
       <div
-        className={"canvas" + (expanded.size ? " carding" : "")}
+        className={"canvas absolute inset-0" + (expanded.size ? " carding" : "")}
         ref={wrapRef}
         onMouseMove={(e) => showNear(e.clientX, e.clientY)}
         onMouseLeave={() => showNear(-1e6, -1e6)}
@@ -1698,6 +1812,7 @@ function Editor({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           onNodeClick={(_e, n) => (linkFrom ? finishLink(n.id) : setSelectedId(n.id))}
           onNodeDoubleClick={(_e, n) => ui.startEdit(n.id)}
@@ -1737,135 +1852,203 @@ function Editor({
           <Background gap={26} size={1.6} color="var(--dot)" />
           <Controls showInteractive={false} position="bottom-left" />
         </ReactFlow>
-        {menu && (
-          <ContextMenu
-            x={menu.x}
-            y={menu.y}
-            onClose={() => setMenu(null)}
-            items={
-              menu.id && doc.nodes[menu.id]
-                ? [
-                    { label: "Create bubble under it", run: () => addUnder(menu.id!), disabled: !hasRoom(doc, menu.id) },
-                    ...(menu.id !== doc.rootId
-                      ? [{ label: expanded.has(menu.id) ? "Close card" : "Open card", run: () => ui.toggleExpand(menu.id!) }]
-                      : []),
-                    { label: "Details…", run: () => (setSelectedId(menu.id!), setDetailsOpen(true)) },
-                    ...(menu.id !== viewRoot
-                      ? [
-                          { label: "Create bubble next to it", run: () => addNext(menu.id!) },
-                          {
-                            label: doc.nodes[menu.id].children.length
-                              ? `Delete bubble (and the ${countDescendants(doc, menu.id)} under it)`
-                              : "Delete bubble",
-                            danger: true,
-                            run: () => deleteNode(menu.id!),
-                          },
-                        ]
-                      : []),
-                  ]
-                : [{ label: "Create bubble here", run: () => menu.at && addAt(menu.at.x, menu.at.y) }]
-            }
-          />
-        )}
+        <AnimatePresence>
+          {menu && (
+            <ContextMenu
+              key={"menu:" + menu.x + ":" + menu.y}
+              x={menu.x}
+              y={menu.y}
+              onClose={() => setMenu(null)}
+              items={
+                menu.id && doc.nodes[menu.id]
+                  ? [
+                      { label: "Create bubble under it", run: () => addUnder(menu.id!), disabled: !hasRoom(doc, menu.id) },
+                      ...(menu.id !== doc.rootId
+                        ? [{ label: expanded.has(menu.id) ? "Close card" : "Open card", run: () => ui.toggleExpand(menu.id!) }]
+                        : []),
+                      { label: "Details…", run: () => (setSelectedId(menu.id!), setDetailsOpen(true)) },
+                      ...(menu.id !== viewRoot
+                        ? [
+                            { label: "Create bubble next to it", run: () => addNext(menu.id!) },
+                            {
+                              label: doc.nodes[menu.id].children.length
+                                ? `Delete bubble (and the ${countDescendants(doc, menu.id)} under it)`
+                                : "Delete bubble",
+                              danger: true,
+                              run: () => deleteNode(menu.id!),
+                            },
+                          ]
+                        : []),
+                    ]
+                  : [{ label: "Create bubble here", run: () => menu.at && addAt(menu.at.x, menu.at.y) }]
+              }
+            />
+          )}
+        </AnimatePresence>
         {linkDrag && (
           <svg className="link-drag">
             <line x1={linkDrag.from.x} y1={linkDrag.from.y} x2={linkDrag.to.x} y2={linkDrag.to.y} />
           </svg>
         )}
       </div>
-        <div className="dock">
-          <div className="toolbar-float">
-            <button
-              className={focusId ? "on" : ""}
+        <motion.div
+          className="absolute bottom-5 left-1/2 z-[6] flex items-center gap-3"
+          style={{ x: "-50%" }}
+          initial={navigating() ? false : { opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...spring.gentle, delay: 0.06 }}
+        >
+          <div className={cn(floating, "flex items-center gap-1 p-1.5 shadow-lg")}>
+            <Button
+              data-ripple
+              variant="ghost"
+              className={toolBtn(!!focusId)}
               disabled={selectedId === viewRoot && !focusId}
               onClick={() => (selectedId !== viewRoot ? setFocusId(selectedId) : setFocusId(null))}
               title="Show only the selected bubble and what hangs under it"
             >
-              {selectedId !== viewRoot || !focusId ? "Focus" : "Unfocus"} <kbd>F</kbd>
-            </button>
-            <button onClick={() => setDumpOpen(true)} title="Many thoughts at once, one per line">
-              Brain dump <kbd>B</kbd>
-            </button>
-            <button
-              className={detailsOpen ? "on" : ""}
+              {selectedId !== viewRoot || !focusId ? "Focus" : "Unfocus"} <Kbd className="bg-transparent">F</Kbd>
+            </Button>
+            <Button data-ripple variant="ghost" className={toolBtn()} onClick={() => setDumpOpen(true)} title="Many thoughts at once, one per line">
+              <Brain /> Brain dump <Kbd className="bg-transparent">B</Kbd>
+            </Button>
+            <Button
+              data-ripple
+              variant="ghost"
+              className={toolBtn(detailsOpen)}
               onClick={() => setDetailsOpen((o) => !o)}
               title="Category, size, color, links and other maps of the selected bubble"
             >
-              Details <kbd>D</kbd>
-            </button>
-            <button
+              Details <Kbd className="bg-transparent">D</Kbd>
+            </Button>
+            <Separator orientation="vertical" className="mx-0.5 !h-6" />
+            <Button
+              data-ripple
+              variant="ghost"
+              size="icon"
+              className="size-10 rounded-lg"
               title="More"
               onClick={(e) => {
                 const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
                 setMoreOpen(moreOpen ? null : { x: r.left, y: r.top });
               }}
             >
-              ⋯
-            </button>
+              <Ellipsis />
+            </Button>
           </div>
-          <button className="fab" onClick={addBubble} title="New bubble under the selected one (Tab)">
-            +
-          </button>
-        </div>
-        {moreOpen && (
-          <ContextMenu
-            x={moreOpen.x}
-            y={moreOpen.y}
-            above
-            onClose={() => setMoreOpen(null)}
-            items={[
-              { label: "Undo  ⌘Z", run: undo, disabled: !past.current.length },
-              { label: "Redo  ⇧⌘Z", run: redo, disabled: !future.current.length },
-              { label: "Close every open card", run: () => setExpanded(new Set()), disabled: !expanded.size },
-              { label: (hideArchived ? "✓ " : "") + "Hide archived", run: () => setHideArchived(!hideArchived) },
-              ...(allTags.length ? [{ label: (hideTags ? "✓ " : "") + "Hide #tags on bubbles", run: () => setHideTags(!hideTags) }] : []),
-              { label: "Keyboard shortcuts  ?", run: () => setHelpOpen(true) },
-            ]}
-          />
-        )}
-        {details.mounted && doc.nodes[selectedId] && (
-          <div className={"sheet-host" + (details.leaving ? " leaving" : "")}>
-          <Panel
-            key={selectedId}
-            w={w}
-            id={selectedId}
-            isRoot={selectedId === doc.rootId}
-            links={links}
-            edit={editThing(selectedId)}
-            onManageTemplates={onManageTemplates}
-            maps={maps}
-            placedOn={places[doc.nodes[selectedId].thingId] ?? []}
-            onShowIn={showIn}
-            onOpenMap={async (mapId) => {
-              await flush();
-              openMap(mapId);
-            }}
-            setField={setField}
-            onLink={() => startLink(selectedId)}
-            onUnlink={(other) => update((d) => toggleLink(d, selectedId, other))}
-            onGo={reveal}
-            onClose={() => setDetailsOpen(false)}
-          />
-          </div>
-        )}
+          <motion.button
+            data-ripple
+            className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-lg"
+            onClick={addBubble}
+            title="New bubble under the selected one (Tab)"
+            whileHover={{ scale: 1.05, borderRadius: 28 }}
+            whileTap={{ scale: 0.92, borderRadius: 14 }}
+            transition={spring.snappy}
+          >
+            <Plus className="size-6" />
+          </motion.button>
+        </motion.div>
+        <AnimatePresence>
+          {moreOpen && (
+            <ContextMenu
+              key="more"
+              x={moreOpen.x}
+              y={moreOpen.y}
+              above
+              onClose={() => setMoreOpen(null)}
+              items={[
+                { label: "Undo  ⌘Z", run: undo, disabled: !past.current.length },
+                { label: "Redo  ⇧⌘Z", run: redo, disabled: !future.current.length },
+                { label: "Close every open card", run: () => setExpanded(new Set()), disabled: !expanded.size },
+                { label: (hideArchived ? "✓ " : "") + "Hide archived", run: () => setHideArchived(!hideArchived) },
+                ...(allTags.length ? [{ label: (hideTags ? "✓ " : "") + "Hide #tags on bubbles", run: () => setHideTags(!hideTags) }] : []),
+                { label: "Keyboard shortcuts  ?", run: () => setHelpOpen(true) },
+              ]}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {detailsOpen && doc.nodes[selectedId] && (
+            <motion.div
+              key="details"
+              className="absolute top-20 right-5 bottom-24 z-[8] w-80"
+              initial={{ x: 40, opacity: 0 }}
+              animate={{ x: 0, opacity: 1, transition: { ...spring.default, opacity: fade() } }}
+              exit={{ x: 40, opacity: 0, transition: exit() }}
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.div
+                  key={selectedId}
+                  className="absolute inset-0"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={fade()}
+                >
+                  <Panel
+                    w={w}
+                    id={selectedId}
+                    isRoot={selectedId === doc.rootId}
+                    links={links}
+                    edit={editThing(selectedId)}
+                    onManageTemplates={onManageTemplates}
+                    maps={maps}
+                    placedOn={places[doc.nodes[selectedId].thingId] ?? []}
+                    onShowIn={showIn}
+                    onOpenMap={async (mapId) => {
+                      await flush();
+                      openMap(mapId);
+                    }}
+                    setField={setField}
+                    onLink={() => startLink(selectedId)}
+                    onUnlink={(other) => update((d) => toggleLink(d, selectedId, other))}
+                    onGo={reveal}
+                    onClose={() => setDetailsOpen(false)}
+                  />
+                </motion.div>
+              </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-      {dumpOpen && (
-        <BrainDump
-          targetText={(doc.nodes[selectedId] && thing(w, selectedId).text) || "(empty)"}
-          onClose={() => setDumpOpen(false)}
-          onAdd={(raw) => {
-            const target = doc.nodes[selectedId] ? selectedId : viewRoot;
-            let spilled = 0;
-            update((d) => void (spilled = brainDump(d, target, raw).unsorted));
-            if (spilled)
-              say(`No room for ${spilled} of them on the map (2 bubbles per bubble), so they went to Unsorted.`);
-            setSelectedId(target);
-            setDumpOpen(false);
-          }}
-        />
-      )}
-      {helpOpen && <Help onClose={() => setHelpOpen(false)} />}
+      <AnimatePresence>
+        {dumpOpen && (
+          <BrainDump
+            key="dump"
+            targetText={(doc.nodes[selectedId] && thing(w, selectedId).text) || "(empty)"}
+            onClose={() => setDumpOpen(false)}
+            onAdd={(raw) => {
+              const target = doc.nodes[selectedId] ? selectedId : viewRoot;
+              let spilled = 0;
+              update((d) => void (spilled = brainDump(d, target, raw).unsorted));
+              if (spilled)
+                say(`No room for ${spilled} of them on the map (2 bubbles per bubble), so they went to Unsorted.`);
+              setSelectedId(target);
+              setDumpOpen(false);
+            }}
+          />
+        )}
+        {helpOpen && <Help key="help" onClose={() => setHelpOpen(false)} />}
+      </AnimatePresence>
     </UICtx.Provider>
+  );
+}
+
+/** A short message floating over the map. */
+function Snackbar({ children, bottom }: { children: React.ReactNode; bottom?: boolean }) {
+  return (
+    <motion.div
+      className={cn(
+        "absolute left-1/2 z-[7] flex max-w-[640px] items-center gap-3.5 rounded-lg bg-foreground py-2.5 pr-2.5 pl-4 text-sm text-background shadow-lg",
+        bottom ? "bottom-[100px]" : "top-20",
+      )}
+      style={{ x: "-50%" }}
+      initial={{ opacity: 0, y: bottom ? 12 : -12, scale: 0.94 }}
+      animate={{ opacity: 1, y: 0, scale: 1, transition: { ...spring.default, opacity: fade() } }}
+      exit={{ opacity: 0, scale: 0.96, transition: exit() }}
+    >
+      {children}
+    </motion.div>
   );
 }
 
@@ -1880,39 +2063,43 @@ function BrainDump({
 }) {
   const [val, setVal] = useState("");
   return (
-    <div className="modal-bg" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>Brain dump</h3>
-        <p className="hint">
-          One thought per line. Indent a line (Tab or spaces) to nest it under the line above. Add
-          #tags anywhere. Everything lands under <b>{targetText}</b>.
-        </p>
-        <textarea
-          autoFocus
-          value={val}
-          onChange={(e) => setVal(e.target.value)}
-          placeholder={"call dentist #health\nfinish report #work\n  slides\n  numbers\nbuy milk"}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") onClose();
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) onAdd(val);
-            if (e.key === "Tab") {
-              e.preventDefault();
-              const el = e.currentTarget;
-              const s = el.selectionStart;
-              const next = val.slice(0, s) + "  " + val.slice(el.selectionEnd);
-              setVal(next);
-              requestAnimationFrame(() => el.setSelectionRange(s + 2, s + 2));
-            }
-          }}
-        />
-        <div className="modal-actions">
-          <button onClick={onClose}>Cancel</button>
-          <button className="primary" onClick={() => onAdd(val)}>
-            Add to map (⌘Enter)
-          </button>
-        </div>
-      </div>
-    </div>
+    <Modal
+      title="Brain dump"
+      onClose={onClose}
+      hint={
+        <>
+          One thought per line. Indent a line (Tab or spaces) to nest it under the line above. Add #tags anywhere. Everything lands under{" "}
+          <b className="text-foreground">{targetText}</b>.
+        </>
+      }
+      actions={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => onAdd(val)}>Add to map (⌘Enter)</Button>
+        </>
+      }
+    >
+      <textarea
+        className="text-field h-64 w-full resize-none p-3 font-mono text-sm leading-relaxed"
+        autoFocus
+        value={val}
+        onChange={(e) => setVal(e.target.value)}
+        placeholder={"call dentist #health\nfinish report #work\n  slides\n  numbers\nbuy milk"}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) onAdd(val);
+          if (e.key === "Tab") {
+            e.preventDefault();
+            const el = e.currentTarget;
+            const st = el.selectionStart;
+            const next = val.slice(0, st) + "  " + val.slice(el.selectionEnd);
+            setVal(next);
+            requestAnimationFrame(() => el.setSelectionRange(st + 2, st + 2));
+          }
+        }}
+      />
+    </Modal>
   );
 }
 
@@ -1951,26 +2138,31 @@ function Help({ onClose }: { onClose: () => void }) {
     ["Write #tag in text", "Tag it, then filter from the bar"],
   ];
   return (
-    <div className="modal-bg" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>Keyboard</h3>
-        <table className="keys">
+    <Modal
+      title="Keyboard"
+      onClose={onClose}
+      className="max-h-[88vh] max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto]"
+      actions={
+        <Button variant="secondary" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      <div className="min-h-0 overflow-auto">
+        <table className="border-separate border-spacing-y-1 text-sm">
           <tbody>
             {rows.map(([k, v]) => (
               <tr key={k}>
-                <td>
-                  <kbd>{k}</kbd>
+                <td className="py-0.5 pr-3 align-top">
+                  <Kbd className="h-auto py-0.5 whitespace-nowrap">{k}</Kbd>
                 </td>
-                <td>{v}</td>
+                <td className="py-0.5">{v}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <div className="modal-actions">
-          <button onClick={onClose}>Close</button>
-        </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -2031,23 +2223,28 @@ function Panel({
   const onMaps = otherMaps.filter((m) => placedOn.includes(m.id));
   const notOnMaps = otherMaps.filter((m) => !placedOn.includes(m.id));
 
+  const label = "row-label";
+  const linkRow = "flex items-center gap-1 rounded-md bg-muted py-1.5 pr-1.5 pl-3";
   return (
-    <aside className="panel sheet" onKeyDown={(e) => e.key === "Escape" && onClose()}>
-      <div className="sheet-head">
-        <div className="panel-title">{t.text || "(empty)"}</div>
-        <button className="icon-btn" title="Close (D or Esc)" onClick={onClose}>
-          ×
-        </button>
+    <aside
+      className="panel absolute inset-0 flex flex-col gap-2 overflow-auto rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg"
+      onKeyDown={(e) => e.key === "Escape" && onClose()}
+    >
+      <div className="flex items-start gap-2">
+        <div className="flex-1 pt-1 font-display text-xl leading-tight font-bold tracking-tight break-words">{t.text || "(empty)"}</div>
+        <Button variant="ghost" size="icon-sm" title="Close (D or Esc)" onClick={onClose}>
+          <X />
+        </Button>
       </div>
       {special ? (
         <>
           {isRoot && !isInbox && (
             <>
-              <div className="row-label">Color</div>
+              <div className={label}>Color</div>
               <ColorPicker strong value={t.color} onPick={(c) => setField(id, { color: c })} />
             </>
           )}
-          <div className="row-label">Notes</div>
+          <div className={label}>Notes</div>
           <SavedText
             multiline
             className="notes"
@@ -2059,10 +2256,11 @@ function Panel({
       ) : (
         <>
           <ThingEditor t={t} lib={w.lib} edit={edit} onManageTemplates={onManageTemplates} showModules={false} />
-          <div className="muted small">Modules live in the bubble's own card: press M or the ⌄ on the bubble.</div>
-          <label className="chkbox archive-box" title="Archived bubbles fade, and “Hide archived” hides them">
+          <div className="text-xs text-muted-foreground">Modules live in the bubble's own card: press M or the ⌄ on the bubble.</div>
+          <label className="mt-2.5 flex cursor-pointer items-center gap-2 font-medium select-none" title="Archived bubbles fade, and “Hide archived” hides them">
             <input
               type="checkbox"
+              className="size-4 accent-primary"
               checked={isArchived(t)}
               onChange={(e) => setField(id, { lifecycle: e.target.checked ? "archived" : undefined })}
             />
@@ -2073,36 +2271,36 @@ function Panel({
 
       {!isRoot && (
         <>
-          <div className="row-label">Links</div>
-          {links.length === 0 && <div className="muted">No links yet.</div>}
-          <ul className="links">
+          <div className={label}>Links</div>
+          {links.length === 0 && <div className="text-sm text-muted-foreground">No links yet.</div>}
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {links.map((o) => (
-              <li key={o}>
-                <span className="go" onClick={() => onGo(o)}>
+              <li key={o} className={linkRow}>
+                <span className="flex-1 cursor-pointer truncate font-medium hover:underline" onClick={() => onGo(o)}>
                   {thing(w, o).text || "(empty)"}
                 </span>
-                <button title="Unlink" onClick={() => onUnlink(o)}>
+                <button className="px-1.5 text-muted-foreground hover:text-foreground" title="Unlink" onClick={() => onUnlink(o)}>
                   ×
                 </button>
               </li>
             ))}
           </ul>
-          <button className="tonal" onClick={onLink}>
+          <Button variant="secondary" onClick={onLink}>
             Link to another bubble (L)
-          </button>
+          </Button>
         </>
       )}
 
       {!special && (
         <>
-          <div className="row-label">Appears on</div>
-          <ul className="links">
-            <li>
-              <span className="muted">This map</span>
+          <div className={label}>Appears on</div>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            <li className={linkRow}>
+              <span className="text-sm text-muted-foreground">This map</span>
             </li>
             {onMaps.map((m) => (
-              <li key={m.id}>
-                <span className="go" title="Open that map" onClick={() => onOpenMap(m.id)}>
+              <li key={m.id} className={linkRow}>
+                <span className="flex-1 cursor-pointer truncate font-medium hover:underline" title="Open that map" onClick={() => onOpenMap(m.id)}>
                   {m.title || "Untitled"}
                 </span>
               </li>
@@ -2110,7 +2308,7 @@ function Panel({
           </ul>
           {notOnMaps.length > 0 && (
             <select
-              className="show-in"
+              className="text-field mt-1"
               value=""
               onChange={(e) => e.target.value && onShowIn(e.target.value)}
               title="Put this same thing on another map too. Editing it anywhere changes it everywhere."
@@ -2123,18 +2321,12 @@ function Panel({
               ))}
             </select>
           )}
-          {onMaps.length > 0 && (
-            <div className="muted small">
-              Delete removes it from this map only. It stays on the other maps.
-            </div>
-          )}
+          {onMaps.length > 0 && <div className="text-xs text-muted-foreground">Delete removes it from this map only. It stays on the other maps.</div>}
         </>
       )}
 
-      <div className="row-label">Last touched</div>
-      <div className="muted">
-        {ago(t.touchedAt)}
-      </div>
+      <div className={label}>Last touched</div>
+      <div className="text-sm text-muted-foreground">{ago(t.touchedAt)}</div>
     </aside>
   );
 }
@@ -2167,15 +2359,21 @@ function ContextMenu({
     };
   }, [onClose]);
   return (
-    <ul
-      className="ctx-menu"
-      style={above ? { left: x, bottom: window.innerHeight - y + 8 } : { left: x, top: y }}
+    <motion.ul
+      className="ctx-menu fixed z-[60] m-0 min-w-[220px] list-none rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg"
+      style={{ ...(above ? { left: x, bottom: window.innerHeight - y + 8 } : { left: x, top: y }), transformOrigin: above ? "0 100%" : "0 0" }}
+      initial={{ opacity: 0, scale: 0.92, y: above ? 4 : -4 }}
+      animate={{ opacity: 1, scale: 1, y: 0, transition: { ...spring.snappy, opacity: fade() } }}
+      exit={{ opacity: 0, scale: 0.96, transition: exit() }}
       onContextMenu={(e) => e.preventDefault()}
     >
       {items.map((it) => (
         <li key={it.label}>
           <button
-            className={it.danger ? "danger" : ""}
+            className={cn(
+              "block w-full rounded-md px-3 py-2 text-left text-sm whitespace-pre transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40",
+              it.danger && "text-destructive",
+            )}
             disabled={it.disabled}
             onClick={() => {
               onClose();
@@ -2186,6 +2384,6 @@ function ContextMenu({
           </button>
         </li>
       ))}
-    </ul>
+    </motion.ul>
   );
 }

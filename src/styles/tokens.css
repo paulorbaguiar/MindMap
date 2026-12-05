@@ -1,0 +1,236 @@
+/* MindMap design tokens: the ONE place for colors, radii, fonts, shadows and
+   motion. Everything else (Tailwind classes, shadcn components, app.css and
+   the Motion springs in src/lib/motion.ts) reads these variables.
+
+   It is also the Tailwind entry file that components.json points at, so
+   `npx shadcn add …` (and registries like @aceternity / @magicui) can add
+   their own variables here.
+
+   Light is :root, dark is .dark (set on <html> by the theme switch). */
+
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------------------------------------------------------------- light */
+:root {
+  color-scheme: light;
+
+  /* shadcn semantic colors (neutral) */
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.955 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.955 0 0);
+  --muted-foreground: oklch(0.52 0 0);
+  --accent: oklch(0.94 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.55 0.14 150);
+  --border: oklch(0.91 0 0);
+  --input: oklch(0.91 0 0);
+  --ring: oklch(0.708 0 0);
+  --sidebar: oklch(0.97 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.93 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.91 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+
+  /* map canvas */
+  --canvas: var(--background);
+  --dot: oklch(0.86 0 0);
+  --scrim: oklch(0.2 0 0 / 0.35);
+  --root: var(--primary); /* the main bubble, unless the map picks a color */
+  --on-root: var(--primary-foreground);
+
+  /* bubble tones: card / text on it / accent / connecting line.
+     A bubble's color is one of these keys (blue, green, …); the same cards in both themes. */
+  --c-blue: #dfe5ff;   --c-blue-on: #0f1a4a;   --c-blue-v: #3d5bd9;   --c-blue-line: #8ea0ee;
+  --c-green: #d3f2de;  --c-green-on: #0b2816;  --c-green-v: #1f8a4c;  --c-green-line: #63bf87;
+  --c-yellow: #fbeab0; --c-yellow-on: #2a2000; --c-yellow-v: #8a6a00; --c-yellow-line: #d9b234;
+  --c-orange: #fde0cc; --c-orange-on: #331500; --c-orange-v: #c4591a; --c-orange-line: #ec9762;
+  --c-pink: #fbdde6;   --c-pink-on: #3e0021;   --c-pink-v: #b8306a;   --c-pink-line: #df7ba2;
+  --c-purple: #eedffb; --c-purple-on: #2c0a46; --c-purple-v: #7b45b5; --c-purple-line: #ac84d8;
+  --c-gray: #e8e8ea;   --c-gray-on: #1b1b1f;   --c-gray-v: #5d5e66;   --c-gray-line: #a2a3aa;
+
+  /* shadows */
+  --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.05);
+  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.06), 0 2px 6px oklch(0 0 0 / 0.05);
+  --shadow-md: 0 2px 4px oklch(0 0 0 / 0.05), 0 8px 20px oklch(0 0 0 / 0.08);
+  --shadow-lg: 0 4px 10px oklch(0 0 0 / 0.06), 0 18px 44px oklch(0 0 0 / 0.14);
+}
+
+/* ---------------------------------------------------------------- dark */
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.2 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.22 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.25 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.29 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.78 0.14 150);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --sidebar: oklch(0.18 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.922 0 0);
+  --sidebar-primary-foreground: oklch(0.205 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+
+  --dot: oklch(0.3 0 0);
+  --scrim: oklch(0 0 0 / 0.55);
+
+  --c-blue-line: #9fb4ff; --c-green-line: #7ee0a3; --c-yellow-line: #f2c94c; --c-orange-line: #ffb68a;
+  --c-pink-line: #ff9cc0; --c-purple-line: #d3a8ff; --c-gray-line: #a5a6b2;
+
+  --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.3);
+  --shadow-sm: 0 1px 3px oklch(0 0 0 / 0.35);
+  --shadow-md: 0 2px 6px oklch(0 0 0 / 0.35), 0 10px 28px oklch(0 0 0 / 0.35);
+  --shadow-lg: 0 6px 14px oklch(0 0 0 / 0.45), 0 22px 50px oklch(0 0 0 / 0.55);
+}
+
+/* ---------------------------------------------------------------- shape, type, motion (both themes) */
+:root {
+  /* radii: shadcn's --radius drives rounded-sm…xl; bubbles have their own */
+  --radius: 0.75rem;
+  --radius-bubble: 18px;
+  --radius-bubble-s: 14px;
+  --radius-bubble-l: 22px;
+  --radius-card: 20px;
+
+  /* type */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* motion: durations (CSS transitions and Motion tweens both read these) */
+  --duration-exit: 160ms;
+  --duration-fast: 220ms;
+  --duration-base: 380ms;
+  --duration-slow: 520ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* CSS stand-in for the springs below, for hover/press transitions */
+  --ease-spring: cubic-bezier(0.38, 1.21, 0.22, 1);
+
+  /* motion: springs for Motion (src/lib/motion.ts reads them).
+     spring = things that move or grow; snappy = small controls; gentle = big surfaces */
+  --spring-stiffness: 320;
+  --spring-damping: 26;
+  --spring-snappy-stiffness: 520;
+  --spring-snappy-damping: 30;
+  --spring-gentle-stiffness: 180;
+  --spring-gentle-damping: 22;
+  --stagger: 35ms;
+}
+
+/* ---------------------------------------------------------------- Tailwind theme (maps tokens to utilities) */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-canvas: var(--canvas);
+  --color-scrim: var(--scrim);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+
+  --ease-standard: var(--ease-standard);
+  --ease-spring: var(--ease-spring);
+  --default-transition-duration: var(--duration-fast);
+  --default-transition-timing-function: var(--ease-standard);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}

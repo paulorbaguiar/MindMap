@@ -177,3 +177,9 @@ picked in Details.
 - Areas on the Atlas are a deck of cards (`src/Deck.tsx`, after Aceternity UI's Card Stack, made scroll-driven and restyled in M3). Scroll down over the deck and the top card swoops down and slips to the back; scroll up and the last card comes up from behind onto the top. Arrow keys do the same when the deck has focus, and clicking a card peeking out behind brings it forward.
 - Under the deck, an index of every area (with its color and a "3 / 6" count) jumps straight to any card, next to "+ Add area".
 - With reduced motion, cards switch without the swoop.
+
+## UI base (v0.12)
+
+- Design tokens (colors, radii, fonts, shadows, durations, springs) live in one file: `src/styles/tokens.css`. Light is `:root`, dark is `.dark`.
+- Components are shadcn/ui + Tailwind CSS v4, kept as editable code in `src/components/ui`. Add more with `npx shadcn add <name>`, or from registries: `npx shadcn add @aceternity/<name>` or `npx shadcn add @magicui/<name>` (see `components.json`).
+- All animation uses Motion (motion.dev). Shared springs and timings are in `src/lib/motion.ts`, read from the tokens.

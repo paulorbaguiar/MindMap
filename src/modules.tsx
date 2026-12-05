@@ -1,7 +1,12 @@
 // Modules: the blocks of information a bubble can hold (progress, status,
 // notes…), plus the template picker and the template manager.
 import { useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
 import * as api from "./api";
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/Modal";
+import { cn } from "@/lib/utils";
+import { spring } from "./lib/motion";
 import {
   applyTemplate,
   blueprint,
@@ -69,7 +74,7 @@ export function SavedText({
   saveRef.current = save;
   useEffect(() => () => saveRef.current(), []);
   const props = {
-    className,
+    className: cn("text-field", className),
     value: val,
     placeholder,
     onFocus: () => void (focused.current = true),
@@ -203,7 +208,7 @@ export function ModuleEditor({
             <button onClick={() => set({ current: Math.max(0, (m.current ?? 0) - 1) })}>−</button>
             <SavedText className="num" type="number" value={String(m.current ?? 0)} onSave={(v) => set({ current: numOrUndef(v) ?? 0 })} />
             <button onClick={() => set({ current: (m.current ?? 0) + 1 })}>+</button>
-            <span className="muted">of</span>
+            <span className="opacity-60">of</span>
             <SavedText className="num" type="number" value={m.total != null ? String(m.total) : ""} placeholder="total" onSave={(v) => set({ total: numOrUndef(v) })} />
           </div>
           <SavedText value={m.unit ?? ""} placeholder="Unit (pages, episodes, %…)" onSave={(v) => set({ unit: v })} />
@@ -344,6 +349,7 @@ function AddLine({ placeholder, onAdd }: { placeholder: string; onAdd: (text: st
   return (
     <input
       type="text"
+      className="text-field"
       value={v}
       placeholder={placeholder}
       onChange={(e) => setV(e.target.value)}
@@ -360,7 +366,7 @@ function AddLine({ placeholder, onAdd }: { placeholder: string; onAdd: (text: st
 
 export function AddModule({ onAdd, label = "+ Add module…", short }: { onAdd: (k: ModuleKind) => void; label?: string; short?: boolean }) {
   return (
-    <select className="add-module" value="" onChange={(e) => e.target.value && onAdd(e.target.value as ModuleKind)}>
+    <select className="add-module text-field" value="" onChange={(e) => e.target.value && onAdd(e.target.value as ModuleKind)}>
       <option value="">{label}</option>
       {MODULE_KINDS.map((k) => (
         <option key={k.kind} value={k.kind} title={k.hint}>
@@ -395,15 +401,17 @@ export function ThingEditor({
   return (
     <div className="thing-editor">
       <div className="row-label">
-        Category{" "}
-        <button className="link small" onClick={onManageTemplates}>
+        Category
+        <Button variant="link" size="xs" className="h-auto px-1 text-[11px] normal-case tracking-normal" onClick={onManageTemplates}>
           manage
-        </button>
+        </Button>
       </div>
       <CategoryPicker t={t} lib={lib} edit={edit} />
       {tpl && (
-        <button
-          className="small-btn"
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-auto self-start py-1.5 text-left whitespace-normal"
           title="Future bubbles in this category start with the modules this one has now"
           onClick={() =>
             edit((tt, l) => {
@@ -413,7 +421,7 @@ export function ThingEditor({
           }
         >
           Save these modules as “{tpl.name}” defaults
-        </button>
+        </Button>
       )}
 
       <div className="row-label">Size</div>
@@ -435,7 +443,7 @@ export function ThingEditor({
       {showModules && (
         <>
       <div className="row-label">Modules</div>
-      {mods.length === 0 && <div className="muted">No modules yet. Add progress, a status, notes…</div>}
+      {mods.length === 0 && <div className="text-sm text-muted-foreground">No modules yet. Add progress, a status, notes…</div>}
       {mods.map((m, i) => (
         <ModuleEditor key={m.id} m={m} pinned={pin?.id === m.id} first={i === 0} last={i === mods.length - 1} edit={edit} />
       ))}
@@ -495,21 +503,33 @@ export function CategoryPicker({ t, lib, edit, compact }: { t: Thing; lib: Libra
       {tpls.map((x) => {
         const on = x.id === t.templateId;
         return (
-          <button
+          <motion.button
             key={x.id}
+            layout="position"
+            data-ripple
             className={"cat-chip" + (on ? " on" : "")}
             style={toneVars(x.color ?? DEFAULT_TONE) as React.CSSProperties}
             title={on ? "Remove this category" : `Make it a ${x.name}`}
+            animate={{ scale: on ? [1, 1.08, 1] : 1 }}
+            whileTap={{ scale: 0.95 }}
+            transition={spring.snappy}
             onClick={() => setCategory(edit, lib, t, on ? undefined : x.name)}
           >
-            {on && <span className="cat-tick">✓</span>}
+            {on && (
+              <motion.span initial={{ scale: 0, rotate: -90 }} animate={{ scale: 1, rotate: 0 }} transition={spring.snappy}>
+                ✓
+              </motion.span>
+            )}
             {x.name}
-          </button>
+          </motion.button>
         );
       })}
       {adding ? (
-        <input
+        <motion.input
           className="cat-new"
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={spring.snappy}
           autoFocus
           value={name}
           placeholder="New category"
@@ -580,22 +600,38 @@ export function TemplateManager({
       if (t) fn(t, l);
     });
   return (
-    <div className="modal-bg" onMouseDown={onClose}>
-      <div className="modal tpl-manager" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>Categories</h3>
-        <p className="hint">
-          A category is a name, a color and the modules a new bubble starts with. Pick one in a bubble's open card (M) or its Details (D),
-          or make a new one there. Any bubble can still take any module.
-        </p>
-        <div className="tpl-list">
-          {tpls.length === 0 && <p className="muted">No templates yet.</p>}
+    <Modal
+      title="Categories"
+      onClose={onClose}
+      className="max-h-[90vh] max-w-[660px] grid-rows-[auto_minmax(0,1fr)_auto]"
+      hint="A category is a name, a color and the modules a new bubble starts with. Pick one in a bubble's open card (M) or its Details (D), or make a new one there. Any bubble can still take any module."
+      actions={
+        <>
+          <Button
+            variant="outline"
+            className="mr-auto"
+            onClick={() => {
+              const name = prompt("Name of the new category (e.g. Anime)");
+              if (!name?.trim()) return;
+              if (templateByName(lib, name)) return alert("That category already exists.");
+              mutate((l) => void (l.templates = [...(l.templates ?? []), { id: uid(), name: name.trim(), modules: [newModule("status")] }]));
+            }}
+          >
+            + New category
+          </Button>
+          <Button onClick={onClose}>Done</Button>
+        </>
+      }
+    >
+        <div className="-mr-1 flex min-h-0 flex-col gap-2.5 overflow-auto pr-1">
+          {tpls.length === 0 && <p className="text-sm text-muted-foreground">No categories yet.</p>}
           {tpls.map((x) => {
             const n = uses(x.id);
             return (
-              <section key={x.id} className="tpl-row">
-                <div className="tpl-top">
+              <section key={x.id} className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+                <div className="flex items-center gap-2.5">
                   <SavedText
-                    className="tpl-name"
+                    className="max-w-[260px] font-semibold"
                     value={x.name}
                     onSave={(v) => {
                       if (!v?.trim()) return;
@@ -607,17 +643,17 @@ export function TemplateManager({
                       change(x.id, (t) => void (t.name = v.trim()));
                     }}
                   />
-                  <span className="muted small">
+                  <span className="text-xs text-muted-foreground">
                     {n} bubble{n === 1 ? "" : "s"}
                   </span>
                 </div>
                 <ColorPicker value={x.color} onPick={(c) => change(x.id, (t) => void (c ? (t.color = c) : delete t.color))} />
-                <div className="tpl-mods">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {x.modules.map((m) => (
-                    <span key={m.id} className="chip">
+                    <span key={m.id} className="inline-flex items-center gap-0.5 rounded-md bg-secondary py-0.5 pr-1 pl-2.5 text-xs font-medium text-secondary-foreground">
                       {kindLabel(m.kind)}
                       {m.title || m.key ? `: ${m.title ?? m.key}` : ""}
-                      <button title="Remove from category" onClick={() => change(x.id, (t) => void (t.modules = t.modules.filter((y) => y.id !== m.id)))}>
+                      <button className="px-1 text-muted-foreground hover:text-foreground" title="Remove from category" onClick={() => change(x.id, (t) => void (t.modules = t.modules.filter((y) => y.id !== m.id)))}>
                         ×
                       </button>
                     </span>
@@ -632,9 +668,10 @@ export function TemplateManager({
                     }}
                   />
                 </div>
-                <div className="tpl-actions">
+                <div className="flex justify-end gap-1.5">
                   {tpls.length > 1 && (
                     <select
+                      className="text-field h-8 py-0 text-xs"
                       value=""
                       onChange={(e) => {
                         const into = tpls.find((y) => y.id === e.target.value);
@@ -652,35 +689,21 @@ export function TemplateManager({
                         ))}
                     </select>
                   )}
-                  <button
-                    className="danger"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive hover:text-destructive"
                     onClick={() => {
                       if (confirm(`Delete the template “${x.name}”? Its ${n} bubble(s) keep their modules.`)) mutate((l) => deleteTemplate(l, x.id));
                     }}
                   >
                     Delete
-                  </button>
+                  </Button>
                 </div>
               </section>
             );
           })}
         </div>
-        <div className="modal-actions spread">
-          <button
-            onClick={() => {
-              const name = prompt("Name of the new category (e.g. Anime)");
-              if (!name?.trim()) return;
-              if (templateByName(lib, name)) return alert("That category already exists.");
-              mutate((l) => void (l.templates = [...(l.templates ?? []), { id: uid(), name: name.trim(), modules: [newModule("status")] }]));
-            }}
-          >
-            + New category
-          </button>
-          <button className="primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

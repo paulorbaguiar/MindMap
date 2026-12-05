@@ -1,0 +1,268 @@
+/* The map's own pieces (bubbles, the open card, modules, the Atlas deck, the
+   opening screen). Only design tokens from tokens.css are used here.
+
+   No keyframe animations live in this file: everything that enters, leaves or
+   moves is animated with Motion in the components. CSS only does small
+   state transitions (hover, colors, the + appearing near a bubble). */
+
+/* ---------------------------------------------------------------- shared bits */
+kbd { font: 500 11px var(--font-sans); opacity: 0.6; }
+.ripple { position: absolute; border-radius: 50%; background: currentColor; pointer-events: none; z-index: 0; opacity: 0; }
+[data-ripple] { position: relative; overflow: hidden; isolation: isolate; }
+[data-ripple] > :not(.ripple) { position: relative; z-index: 1; }
+.text-field {
+  font: inherit; color: var(--foreground); background: var(--background); border: 1px solid var(--input);
+  border-radius: calc(var(--radius) - 2px); padding: 6px 10px; outline: none; min-width: 0;
+  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+.text-field:focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 35%, transparent); }
+select.text-field { cursor: pointer; }
+
+/* ---------------------------------------------------------------- map canvas */
+.react-flow { background: var(--canvas) !important; }
+.react-flow__pane { cursor: default; }
+.react-flow__controls { box-shadow: var(--shadow-sm) !important; border-radius: var(--radius); overflow: hidden; margin: 20px !important; border: 1px solid var(--border); }
+.react-flow__controls-button { background: var(--card) !important; border: none !important; width: 34px !important; height: 32px !important; color: var(--foreground) !important; border-radius: 0 !important; padding: 0 !important; }
+.react-flow__controls-button svg { fill: var(--foreground) !important; }
+.react-flow__controls-button:hover { background: var(--accent) !important; }
+.react-flow__edge-textwrapper { cursor: pointer; }
+.react-flow__edge-path { transition: opacity var(--duration-fast) var(--ease-standard), stroke var(--duration-fast) var(--ease-standard); }
+.link-drag { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+.link-drag line { stroke: var(--foreground); stroke-width: 3; stroke-dasharray: 0.5 9; stroke-linecap: round; }
+
+/* while a card is open, the rest of the map steps back */
+.react-flow__node { transition: filter var(--duration-base) var(--ease-standard), opacity var(--duration-base) var(--ease-standard); }
+.react-flow__edge { transition: opacity var(--duration-base) var(--ease-standard); }
+.carding .react-flow__node:not(.is-open) { filter: blur(3px) saturate(0.6); opacity: 0.3; pointer-events: none; }
+.carding .react-flow__edge { opacity: 0.08; }
+.react-flow__node.is-leaving { pointer-events: none; }
+
+/* ---------------------------------------------------------------- bubbles */
+.mind-node {
+  position: relative; display: flex; flex-direction: column; gap: 2px;
+  background: var(--bg); color: var(--on); border-radius: var(--radius-bubble); padding: 14px 18px;
+  border: 1px solid color-mix(in oklab, var(--v) 16%, transparent);
+  font-weight: 600; letter-spacing: -0.01em; line-height: 1.25;
+  outline: 2px solid transparent; outline-offset: 3px;
+  transition: box-shadow var(--duration-fast) var(--ease-standard), outline-color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+.mind-node.size-s { border-radius: var(--radius-bubble-s); padding: 11px 14px; }
+.mind-node.size-l { border-radius: var(--radius-bubble-l); padding: 18px 22px; }
+.mind-node:hover { box-shadow: var(--shadow-sm); }
+.mind-node.selected { outline-color: var(--foreground); }
+.mind-node.drop-target { outline-color: var(--success); outline-width: 3px; }
+.mind-node.link-from { outline-color: var(--c-orange-line); outline-style: dashed; }
+.mind-node.status-paused, .mind-node.status-dropped { opacity: 0.55; }
+.mind-node.status-archived { opacity: 0.35; }
+.mind-node.expanded { opacity: 1 !important; box-shadow: var(--shadow-lg); z-index: 10; }
+.mind-node.dragging { box-shadow: var(--shadow-lg); }
+.mind-node.status-done .txt { text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: color-mix(in oklab, var(--on) 40%, transparent); }
+.mind-node .hdl { opacity: 0; pointer-events: none; }
+.mind-node .body { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: break-word; padding-right: 16px; }
+.mind-node .placeholder { opacity: 0.5; font-style: italic; font-weight: 400; }
+.mind-node .edit { width: 100%; font: inherit; border: none; outline: none; resize: none; padding: 0; background: transparent; color: inherit; overflow: hidden; border-radius: 0; }
+.node-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 18px; }
+.tpl { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--v); }
+.mind-node .tpl.nodrag { cursor: pointer; border-radius: 6px; padding: 1px 4px; margin: -1px -4px; transition: background-color var(--duration-fast) var(--ease-standard); }
+.mind-node .tpl.nodrag:hover { background: color-mix(in oklab, var(--v) 14%, transparent); }
+.tag { background: color-mix(in oklab, var(--v, var(--primary)) 16%, transparent); color: var(--v, var(--primary)); border-radius: 6px; padding: 0 5px; cursor: pointer; font-size: 0.85em; }
+.tag.on { background: var(--v, var(--primary)); color: var(--bg, var(--primary-foreground)); }
+
+/* the main bubble: the map's big idea, flat, in its own color */
+.mind-node.root {
+  background: var(--root); color: var(--on-root); border: none;
+  min-width: 180px; max-width: 320px; padding: 22px 28px; border-radius: 22px;
+  font-family: var(--font-display); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15;
+  box-shadow: var(--shadow-sm);
+}
+.mind-node.root:hover { box-shadow: var(--shadow-md); }
+.mind-node.root .body { padding: 0; }
+.mind-node.root .edit { min-width: 120px; color: var(--on-root); }
+.mind-node.root .edit::placeholder { color: color-mix(in oklab, var(--on-root) 60%, transparent); }
+.mind-node.root ::selection { background: color-mix(in oklab, var(--on-root) 30%, transparent); color: var(--on-root); }
+.mind-node.root .txt { user-select: none; -webkit-user-select: none; display: inline-block; }
+
+/* card opener */
+.mind-node .chevron {
+  position: absolute; right: 8px; bottom: 7px; width: 28px; height: 28px; padding: 0; border: none; border-radius: 8px;
+  background: color-mix(in oklab, var(--v) 14%, transparent); color: var(--v); font-size: 14px; line-height: 1;
+  display: grid; place-items: center; opacity: 0; transition: opacity var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+.mind-node:hover .chevron, .react-flow__node.near .mind-node .chevron, .mind-node.selected .chevron, .mind-node.expanded .chevron { opacity: 0.85; }
+.mind-node .chevron .g { display: inline-block; }
+
+/* the collapse pill and the +: they show up only when the pointer is near a bubble */
+.mind-node .toggle {
+  position: absolute; right: -10px; top: calc(50% - 10px); z-index: 2;
+  height: 20px; min-width: 20px; padding: 0 5px; border-radius: 10px;
+  font-size: 11px; font-weight: 600; line-height: 1; display: grid; place-items: center;
+  background: var(--card); color: var(--muted-foreground); border: 1px solid var(--border);
+  opacity: 0; transition: opacity var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+.react-flow__node.near .mind-node .toggle, .mind-node .toggle.folded { opacity: 1; }
+.mind-node .toggle.folded { background: var(--secondary); color: var(--secondary-foreground); }
+.mind-node.dir-l:not(.root) .toggle, .mind-node.root .toggle.side-l { left: -10px; right: auto; }
+.mind-node.dir-b:not(.root) .toggle, .mind-node.root .toggle.side-b { left: calc(50% - 10px); right: auto; top: auto; bottom: -10px; }
+.mind-node.dir-t:not(.root) .toggle, .mind-node.root .toggle.side-t { left: calc(50% - 10px); right: auto; top: -10px; }
+.mind-node.root .toggle.side-r { right: -10px; }
+
+.mind-node .plus {
+  --tx: 0px; --ty: -50%;
+  position: absolute; top: 50%; right: -46px; z-index: 3;
+  width: 28px; height: 28px; padding: 0; border-radius: 9px; display: grid; place-items: center;
+  font-size: 17px; font-weight: 500; cursor: crosshair;
+  background: var(--card); color: var(--foreground); border: 1px solid var(--border); box-shadow: var(--shadow-xs);
+  opacity: 0; pointer-events: none; transform: translate(var(--tx), var(--ty)) scale(0.5);
+  transition: opacity var(--duration-fast) var(--ease-standard), transform var(--duration-base) var(--ease-spring),
+    background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-radius var(--duration-base) var(--ease-spring);
+}
+.react-flow__node.near .mind-node .plus { opacity: 1; pointer-events: auto; transform: translate(var(--tx), var(--ty)) scale(1); }
+.mind-node .plus:hover { background: var(--primary); color: var(--primary-foreground); border-color: transparent; border-radius: 14px; }
+.mind-node .plus.side-l { left: -46px; right: auto; }
+.mind-node .plus.side-b { --tx: -50%; --ty: 0px; left: 50%; right: auto; top: auto; bottom: -44px; }
+.mind-node .plus.side-t { --tx: -50%; --ty: 0px; left: 50%; right: auto; top: -44px; }
+.mind-node.expanded .plus, .mind-node.expanded .toggle { display: none; }
+.react-flow__node.is-leaving .mind-node :is(.plus, .toggle, .chevron) { display: none; }
+
+/* ---------------------------------------------------------------- the open card (modules are edited here) */
+.module-stack {
+  position: absolute; top: -8px; left: calc(100% + 16px); z-index: 5; cursor: default;
+  background: var(--bg); color: var(--on); border-radius: var(--radius-card); overflow: hidden;
+  box-shadow: var(--shadow-lg); border: 1px solid color-mix(in oklab, var(--v) 18%, transparent);
+  font-weight: 400; letter-spacing: 0; font-size: 14px; font-family: var(--font-sans);
+}
+.mind-node.dir-l .module-stack { left: auto; right: calc(100% + 16px); }
+.stack-scroll { max-height: 64vh; overflow-y: auto; padding: 8px 8px 2px; display: flex; flex-direction: column; border-radius: inherit; }
+.stack-scroll > :not(.mod-slot) { margin-bottom: 6px; }
+.stack-scroll::-webkit-scrollbar { width: 10px; }
+.stack-scroll::-webkit-scrollbar-track { background: transparent; margin: 18px 0; }
+.stack-scroll::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--v) 40%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+.stack-empty { margin: 8px 10px 2px; font-size: 13px; opacity: 0.75; }
+.mod-slot { overflow: hidden; padding-bottom: 6px; flex: none; }
+
+.module-stack .me { background: color-mix(in oklab, white 55%, var(--bg)); }
+.module-stack .me :is(input, textarea, select), .module-stack .add-module.text-field { background: color-mix(in oklab, var(--v) 7%, white); color: var(--on); border-color: color-mix(in oklab, var(--v) 22%, transparent); color-scheme: light; }
+.module-stack .me :is(input, textarea)::placeholder { color: color-mix(in oklab, var(--on) 45%, transparent); }
+.module-stack .me :is(input, textarea):focus { border-color: var(--v); box-shadow: 0 0 0 3px color-mix(in oklab, var(--v) 25%, transparent); }
+.module-stack .me .me-row button, .module-stack .me > button { background: color-mix(in oklab, var(--v) 14%, white); color: var(--on); }
+.module-stack .me .me-kind, .module-stack .me .me-tools button { color: color-mix(in oklab, var(--on) 60%, transparent); }
+.module-stack .me .me-tools button.on { color: var(--v); }
+.module-stack .me .seg button { background: color-mix(in oklab, var(--v) 12%, white); color: var(--on); }
+.module-stack .me .seg button.on { background: var(--v); color: #fff; }
+.module-stack .add-module.text-field { background: color-mix(in oklab, var(--v) 14%, white); color: var(--on); border: none; align-self: flex-start; margin: 4px 6px; border-radius: 999px; padding: 8px 14px; font-weight: 500; }
+.module-stack .add-module.text-field:hover { background: color-mix(in oklab, var(--v) 24%, white); }
+
+/* categories: chips in the card and in Details */
+.card-cat { padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid color-mix(in oklab, var(--v) 18%, transparent); margin-bottom: 2px; }
+.card-cat-label { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--v); opacity: 0.85; }
+.cat-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+.cat-chip {
+  height: 28px; padding: 0 11px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px;
+  background: color-mix(in oklab, var(--bg) 70%, transparent); color: var(--on); border: 1px solid var(--line);
+  font-size: 12.5px; font-weight: 500;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-radius var(--duration-base) var(--ease-spring), color var(--duration-fast) var(--ease-standard);
+}
+.cat-chip:hover { border-radius: 9px; }
+.cat-chip.on { background: var(--v); color: #fff; border-color: transparent; border-radius: 9px; }
+.cat-chip.add { background: transparent; border: 1px dashed var(--border); color: var(--muted-foreground); }
+.module-stack .cat-chip.add { border-color: color-mix(in oklab, var(--on) 30%, transparent); color: var(--on); }
+.cat-new { height: 28px; width: 130px; border-radius: 9px; padding: 0 10px; font: inherit; font-size: 12.5px; border: 1px solid var(--ring); background: var(--background); color: var(--foreground); outline: none; }
+
+/* ---------------------------------------------------------------- module editor (open card, thing card) */
+.me { border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; background: var(--muted); }
+.me-head { display: flex; justify-content: space-between; align-items: center; }
+.me-kind { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted-foreground); }
+.me-tools { display: flex; }
+.me-tools button { background: none; border: none; padding: 0 6px; color: var(--muted-foreground); font-size: 14px; }
+.me-tools button:disabled { opacity: 0.35; }
+.me-tools button.on { color: var(--c-yellow-v); }
+.me-row { display: flex; align-items: center; gap: 6px; }
+.me-row .num { width: 64px !important; flex: none; }
+.me-row .key { width: 40% !important; flex: none; }
+.me .me-row button, .me > button { border: none; border-radius: 8px; padding: 4px 12px; background: var(--secondary); color: var(--secondary-foreground); font-weight: 500; }
+.me .x, .me-row .x { background: none !important; color: var(--muted-foreground) !important; padding: 0 6px; }
+.me :is(input, textarea, select) { width: 100%; min-width: 0; font: inherit; font-size: 13.5px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--input); background: var(--background); color: var(--foreground); outline: none; }
+.me input[type="checkbox"] { width: 16px; height: 16px; flex: none; accent-color: var(--primary); }
+.me .me-title { background: transparent !important; border-color: transparent !important; padding: 2px 4px !important; font-weight: 600; font-size: 14px; }
+.me-img { width: 100%; max-height: 180px; object-fit: cover; border-radius: 10px; }
+.big-num { display: flex; align-items: baseline; gap: 8px; padding: 0 4px; }
+.big-num b { font-family: var(--font-display); font-size: 40px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.big-num span { font-size: 13.5px; opacity: 0.7; }
+.bar { flex: 1; height: 8px; background: color-mix(in oklab, var(--v, var(--primary)) 22%, transparent); border-radius: 999px; overflow: hidden; min-width: 40px; display: block; }
+.bar > span { display: block; height: 100%; background: var(--v, var(--primary)); border-radius: 999px; transition: width var(--duration-base) var(--ease-spring); }
+.bar.big { height: 12px; flex: none; margin: 2px 0 4px; }
+.seg { display: flex; flex-wrap: wrap; gap: 3px; }
+.seg button { font-size: 12.5px; padding: 6px 11px; border-radius: 8px; border: none; background: var(--secondary); color: var(--secondary-foreground); font-weight: 500; }
+.seg button.on { background: var(--primary); color: var(--primary-foreground); }
+.stars { display: inline-flex; gap: 1px; }
+.stars button { padding: 0 2px; font-size: 22px; color: var(--c-yellow-v); line-height: 1; background: none !important; border: none; }
+.dark .thing-editor .stars button, .dark .thing-card .stars button { color: var(--c-yellow-line); }
+.notes { width: 100%; min-height: 80px; resize: vertical; }
+.thing-editor { display: flex; flex-direction: column; gap: 6px; }
+.row-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted-foreground); margin-top: 10px; display: flex; align-items: center; gap: 4px; }
+.mini-status { border-radius: 999px; padding: 1px 9px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.sw { width: 28px; height: 28px; border-radius: 9px; padding: 0; border: 2px solid transparent; transition: border-radius var(--duration-base) var(--ease-spring); }
+.sw.on { border-radius: 50%; outline: 2px solid var(--foreground); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- celebrate */
+.burst { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; z-index: 20; }
+.burst i { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; border-radius: 50%; }
+.burst i.pill { width: 18px; height: 9px; border-radius: 9px; left: -9px; top: -4.5px; }
+.burst .ring { position: absolute; left: -40px; top: -40px; width: 80px; height: 80px; border-radius: 50%; border: 3px solid var(--c-yellow-line); }
+
+/* ---------------------------------------------------------------- Atlas deck */
+.deck { position: relative; width: min(620px, 100%); height: 360px; outline: none; overscroll-behavior: contain; }
+.deck:focus-visible .deck-card.is-top .area-card { outline: 2px solid var(--ring); outline-offset: 4px; }
+.deck-card { position: absolute; inset: 0; transform-origin: 50% 0; will-change: transform; transition: filter var(--duration-base) var(--ease-standard); }
+.deck-card:not(.is-top) { cursor: pointer; filter: saturate(0.85) brightness(0.97); }
+.dark .deck-card:not(.is-top) { filter: saturate(0.8) brightness(0.82); }
+.deck-card:not(.is-top):hover { filter: none; }
+.area-card {
+  height: 100%; background: var(--bg); color: var(--on); border-radius: 24px; padding: 24px 26px 22px;
+  display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow-md);
+  border: 1px solid color-mix(in oklab, var(--v) 16%, transparent);
+}
+.area-card header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.area-card header strong { font-family: var(--font-display); font-size: 28px; font-weight: 700; letter-spacing: -0.02em; cursor: default; }
+.area-card .area-tools { display: flex; opacity: 0; transition: opacity var(--duration-fast) var(--ease-standard); }
+.area-card:hover .area-tools { opacity: 1; }
+.area-card .area-tools button { background: none; border: none; color: var(--on); padding: 2px 6px; font-size: 13px; border-radius: 6px; }
+.area-card .area-tools button:hover:not(:disabled) { background: color-mix(in oklab, var(--v) 14%, transparent); }
+.area-card .area-tools button:disabled { opacity: 0.35; }
+.area-card ul { list-style: none; margin: 0; padding: 0 2px 0 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.area-card .add { align-self: flex-start; margin-top: 4px; background: transparent; color: var(--on); border: 1px dashed color-mix(in oklab, var(--on) 35%, transparent); font-size: 13px; padding: 6px 14px; border-radius: 999px; font-weight: 500; }
+.area-card.unfiled { --bg: var(--card); --on: var(--card-foreground); --v: var(--muted-foreground); }
+.area-card.unfiled .map-chip { background: var(--muted); }
+.map-chip { display: flex; align-items: center; justify-content: space-between; background: color-mix(in oklab, white 55%, var(--bg)); border-radius: 12px; padding: 4px 6px 4px 10px; }
+.dark .area-card:not(.unfiled) .map-chip { background: color-mix(in oklab, white 45%, var(--bg)); }
+.map-chip .go { flex: 1; display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; font-size: 14.5px; padding: 6px 0; min-width: 0; }
+.map-chip .map-shape { width: 24px; height: 24px; fill: var(--v); flex: none; }
+.map-chip .map-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-chip small { margin-left: auto; font-weight: 500; opacity: 0.6; padding-right: 4px; }
+.map-chip select { font-size: 12px; background: transparent; width: 34px; padding: 2px; color: var(--on); border: none; }
+
+/* ---------------------------------------------------------------- the mark and the opening screen */
+.logo { overflow: visible; flex: none; }
+.logo .logo-petal, .logo .logo-center, .logo .logo-petals { transform-box: view-box; transform-origin: 50px 50px; }
+.splash { position: fixed; inset: 0; z-index: 1000; display: grid; place-content: center; justify-items: center; gap: 10px; background: var(--background); color: var(--foreground); overflow: hidden; cursor: default; user-select: none; }
+.splash-aurora { position: absolute; inset: -20%; filter: blur(70px); opacity: 0.5; pointer-events: none; }
+.splash-aurora i { position: absolute; width: 46vmax; height: 46vmax; border-radius: 50%; }
+.splash-aurora .a1 { background: var(--c-blue-line); left: 8%; top: 14%; }
+.splash-aurora .a2 { background: var(--c-pink-line); right: 6%; top: 30%; }
+.splash-aurora .a3 { background: var(--c-yellow-line); left: 34%; bottom: 0; }
+.splash-name { margin: 0; font-family: var(--font-display); font-size: 60px; font-weight: 700; letter-spacing: -0.03em; display: flex; position: relative; }
+.splash-name span { display: inline-block; }
+.splash-tag { margin: 0; font-size: 17px; color: var(--muted-foreground); position: relative; }
+
+/* ---------------------------------------------------------------- view transitions (driven by Motion's animateView) */
+html.vt-nav .main { view-transition-name: main; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+  .splash { display: none; }
+}
+
+/* Atlas / Rediscover background: a quiet dot grid, like the map canvas */
+.view-dots { background-image: radial-gradient(var(--dot) 1.3px, transparent 1.4px); background-size: 26px 26px; }
