@@ -554,3 +554,58 @@ button:active:not(:disabled) { transform: scale(0.95); transition-duration: 90ms
 
 /* a short heads-up (a bubble is full, things went to Unsorted) */
 .snackbar.notice { top: auto; bottom: 110px; }
+
+/* ---------------------------------------------------------------- v0.9.1
+   Quieter controls: + and collapse appear only when the pointer is near a bubble.
+   Bubbles show only their category and name. An open card sits beside its
+   bubble while the rest of the map steps back, blurred. */
+.mind-node .toggle {
+  height: 20px; min-width: 20px; padding: 0 5px; border-radius: 10px; right: -10px;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  background: var(--surface-2); color: var(--on-surface-v); border: 1px solid var(--outline-v); box-shadow: none;
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease-effects), transform var(--dur-fast) var(--spring-fast), background-color var(--dur-fast) var(--ease-effects);
+}
+.react-flow__node.near .mind-node .toggle, .mind-node .toggle.folded { opacity: 1; }
+.mind-node .toggle.folded { background: var(--secondary-c); color: var(--on-secondary-c); border-color: transparent; }
+.mind-node.root .toggle.side-r { --tx: 0px; --ty: -50%; right: -10px; left: auto; top: 50%; bottom: auto; }
+.mind-node.root .toggle.side-l { --tx: 0px; --ty: -50%; left: -10px; right: auto; top: 50%; bottom: auto; }
+.mind-node.root .toggle.side-b { --tx: -50%; --ty: 0px; left: 50%; right: auto; top: auto; bottom: -10px; }
+.mind-node.root .toggle.side-t { --tx: -50%; --ty: 0px; left: 50%; right: auto; top: -10px; bottom: auto; }
+.mind-node.dir-l:not(.root) .toggle { left: -10px; }
+.mind-node.dir-b:not(.root) .toggle { bottom: -10px; }
+.mind-node.dir-t:not(.root) .toggle { top: -10px; }
+
+.mind-node .plus {
+  width: 28px; height: 28px; border-radius: 10px; font-size: 17px; font-weight: 600;
+  background: var(--surface-2); color: var(--primary); border: 1px solid var(--outline-v); box-shadow: none;
+  opacity: 0; pointer-events: none; transform: translate(var(--tx), var(--ty)) scale(0.5);
+  transition: opacity var(--dur-fast) var(--ease-effects), transform var(--dur) var(--spring), background-color var(--dur-fast) var(--ease-effects), color var(--dur-fast) var(--ease-effects), border-radius var(--dur) var(--spring);
+}
+.mind-node:hover .plus, .mind-node.selected .plus { opacity: 0; transform: translate(var(--tx), var(--ty)) scale(0.5); }
+.react-flow__node.near .mind-node .plus { opacity: 1; pointer-events: auto; transform: translate(var(--tx), var(--ty)) scale(1); }
+.mind-node .plus:hover { background: var(--primary); color: var(--on-primary); border-color: transparent; border-radius: 14px; }
+.mind-node .plus.side-r, .mind-node.root .plus.side-r { right: -46px; }
+.mind-node .plus.side-l, .mind-node.root .plus.side-l { left: -46px; }
+.mind-node .plus.side-b, .mind-node.root .plus.side-b { bottom: -44px; }
+.mind-node .plus.side-t, .mind-node.root .plus.side-t { top: -44px; }
+.mind-node.expanded .plus, .mind-node.expanded .toggle { display: none; }
+
+.mind-node .chevron { opacity: 0; }
+.mind-node:hover .chevron, .react-flow__node.near .mind-node .chevron, .mind-node.selected .chevron, .mind-node.expanded .chevron { opacity: 0.85; }
+
+/* the open card: beside the bubble, growing out of it */
+.mind-node .module-stack { top: -8px; left: calc(100% + 16px); transform-origin: 0 28px; animation-name: card-open-r; }
+.mind-node.dir-l .module-stack { left: auto; right: calc(100% + 16px); transform-origin: 100% 28px; animation-name: card-open-l; }
+@keyframes card-open-r { from { opacity: 0; transform: translateX(-16px) scale(0.9); } }
+@keyframes card-open-l { from { opacity: 0; transform: translateX(16px) scale(0.9); } }
+.mind-node .module-stack.leaving { animation-name: card-close-r; }
+.mind-node.dir-l .module-stack.leaving { animation-name: card-close-l; }
+@keyframes card-close-r { to { opacity: 0; transform: translateX(-10px) scale(0.94); } }
+@keyframes card-close-l { to { opacity: 0; transform: translateX(10px) scale(0.94); } }
+
+/* while a card is open, everything else steps back */
+.react-flow__node { transition: filter var(--dur) var(--ease-effects), opacity var(--dur) var(--ease-effects); }
+.react-flow__edge { transition: opacity var(--dur) var(--ease-effects); }
+.carding .react-flow__node:not(.is-open) { filter: blur(3px) saturate(0.6); opacity: 0.3; pointer-events: none; }
+.carding .react-flow__edge { opacity: 0.08; }
+.carding .react-flow__node.is-open .mind-node { box-shadow: var(--shadow-hi); }

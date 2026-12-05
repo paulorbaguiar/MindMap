@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { sizeInfo, splitTags, stripTags, toneVars, type Module, type Size, type StatusValue } from "./model";
-import { AddModule, ModuleEditor, ModuleMini, type EditThing } from "./modules";
+import { AddModule, ModuleEditor, type EditThing } from "./modules";
 import { usePresence } from "./motion";
 import type { Side } from "./model";
 
@@ -30,6 +30,8 @@ export type MindNodeData = {
   dir: Side;
   /** sides where a new child fits (the main bubble can have several) */
   room: Side[];
+  /** the main bubble: how many bubbles hang on each side, and whether that side is folded */
+  sideInfo: Partial<Record<Side, { count: number; hidden: boolean }>>;
 };
 export type MindFlowNode = Node<MindNodeData, "mind">;
 
@@ -51,7 +53,8 @@ export type UIState = {
   addModule: (id: string, kind: Module["kind"]) => void;
   /** new bubble under this one, ready to type */
   addChildOf: (id: string, side?: Side) => void;
-  toggleCollapse: (id: string) => void;
+  /** fold a bubble's children away; for the main bubble, one side (or all) */
+  toggleCollapse: (id: string, side?: Side) => void;
   toggleTag: (tag: string) => void;
   /** start dragging a link line out of this bubble's + handle */
   beginLinkDrag: (id: string, from: HTMLElement, clientX: number, clientY: number) => void;
@@ -217,18 +220,13 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
       {SIDES.map(([k, pos]) => (
         <Handle key={"s" + k} type="source" position={pos} id={"s-" + k} className="hdl" />
       ))}
-      {!data.isRoot && !editing && (data.typeLabel || data.archived || data.linkCount > 0) && (
+      {!data.isRoot && !editing && data.typeLabel && (
         <div className="node-head">
-          {data.typeLabel && <span className="tpl">{data.typeLabel}</span>}
-          <span className="badges">
-            {data.archived && <span>archived</span>}
-            {data.linkCount > 0 && <span title="Linked bubbles">🔗 {data.linkCount}</span>}
-          </span>
+          <span className="tpl">{data.typeLabel}</span>
         </div>
       )}
       <div className="body">
         {editing ? <EditBox id={id} initial={data.text} /> : <span className="txt">{text}</span>}
-        {data.pinned && !data.expanded && <ModuleMini m={data.pinned} />}
       </div>
       {!data.isRoot && !editing && (
         <button
@@ -242,9 +240,23 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
           <span className="g">{data.expanded || data.modules.length ? "⌄" : "＋"}</span>
         </button>
       )}
-      {data.hasKids && (
+      {data.isRoot &&
+        (Object.entries(data.sideInfo) as [Side, { count: number; hidden: boolean }][]).map(([sd, info]) => (
+          <button
+            key={sd}
+            className={"nodrag toggle side-" + sd + (info.hidden ? " folded" : "")}
+            title={info.hidden ? `Show the ${info.count} on this side` : "Hide this side"}
+            onClick={(e) => {
+              e.stopPropagation();
+              ui.toggleCollapse(id, sd);
+            }}
+          >
+            {info.hidden ? `+${info.count}` : "−"}
+          </button>
+        ))}
+      {data.hasKids && !(data.isRoot && Object.keys(data.sideInfo).length) && (
         <button
-          className="nodrag toggle"
+          className={"nodrag toggle" + (data.collapsed ? " folded" : "")}
           title={data.collapsed ? "Expand (Space)" : "Collapse (Space)"}
           onClick={(e) => {
             e.stopPropagation();

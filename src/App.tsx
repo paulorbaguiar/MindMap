@@ -743,6 +743,14 @@ function Editor({
       const mods = t.kind ? [] : t.modules ?? [];
       const open = expanded.has(id) && !t.kind;
       const hidden = n.children.filter((c) => !positions.has(c));
+      const sideInfo: Partial<Record<Side, { count: number; hidden: boolean }>> = {};
+      if (id === doc.rootId && isRoot) {
+        const rs = rootSides(doc, id);
+        for (const [k, sd] of rs) {
+          const e = (sideInfo[sd] ??= { count: 0, hidden: !!n.hiddenSides?.includes(sd) });
+          e.count += 1 + countDescendants(doc, k);
+        }
+      }
       const room: Side[] = isRoot
         ? id === doc.rootId
           ? freeSides(doc, id)
@@ -755,6 +763,7 @@ function Editor({
         draggable: id !== viewRoot,
         dragHandle: undefined,
         zIndex: open ? 1000 : undefined,
+        className: open ? "is-open" : undefined,
         data: {
           text: t.text,
           collapsed: !!n.collapsed,
@@ -778,6 +787,7 @@ function Editor({
           linkCount: linkCounts.get(id) || 0,
           dir: p.dir,
           room,
+          sideInfo,
         },
       });
     }
@@ -1049,8 +1059,20 @@ function Editor({
         touch(d, id);
       }),
     addChildOf: (id, side) => addUnder(id, side),
-    toggleCollapse: (id) =>
-      update((d) => void (d.map.nodes[id].collapsed = !d.map.nodes[id].collapsed)),
+    toggleCollapse: (id, side) =>
+      update((d) => {
+        const n = d.map.nodes[id];
+        if (n.parentId) return void (n.collapsed = !n.collapsed);
+        // the main bubble folds each side on its own; with no side given, all of them
+        n.collapsed = false;
+        const used = [...new Set(rootSides(d.map, id).values())];
+        const hidden = new Set(n.hiddenSides ?? []);
+        const which = side ? [side] : used;
+        const fold = side ? !hidden.has(side) : !used.every((x) => hidden.has(x));
+        for (const x of which) fold ? hidden.add(x) : hidden.delete(x);
+        n.hiddenSides = [...hidden];
+        if (!n.hiddenSides.length) delete n.hiddenSides;
+      }),
     toggleTag: (t) =>
       setActiveTags((a) => (a.includes(t) ? a.filter((x) => x !== t) : [...a, t])),
     beginLinkDrag: (id, el, clientX, clientY) => {
@@ -1061,6 +1083,30 @@ function Editor({
       setLinkDrag({ id, from, to: { x: clientX - box.left, y: clientY - box.top } });
       setSelectedId(id);
     },
+  };
+
+  /** The bubble the pointer is close to shows its + (and collapse) controls. */
+  const nearRef = useRef<Element | null>(null);
+  const showNear = (cx: number, cy: number) => {
+    let best: Element | null = null;
+    let bestD = 64; // px around a bubble that count as "near"
+    for (const el of wrapRef.current?.querySelectorAll(".react-flow__node") ?? []) {
+      const r = el.getBoundingClientRect();
+      const dx = Math.max(r.left - cx, 0, cx - r.right);
+      const dy = Math.max(r.top - cy, 0, cy - r.bottom);
+      const d = Math.hypot(dx, dy);
+      if (d < bestD) {
+        bestD = d;
+        best = el;
+      }
+    }
+    if (best === nearRef.current) {
+      if (best && !best.classList.contains("near")) best.classList.add("near");
+      return;
+    }
+    nearRef.current?.classList.remove("near");
+    best?.classList.add("near");
+    nearRef.current = best;
   };
 
   /** Pan just enough that a bubble's open card is on screen (clear of the bottom toolbar). */
@@ -1076,7 +1122,9 @@ function Editor({
     let dy = 0;
     let dx = 0;
     if (bottom > box.bottom - margin) dy = Math.max(box.bottom - margin - bottom, box.top + 90 - r.top);
-    if (right > box.right - 24) dx = Math.max(box.right - 24 - right, box.left + 24 - r.left);
+    const left = Math.min(r.left, stack?.left ?? r.left);
+    if (right > box.right - 24) dx = Math.max(box.right - 24 - right, box.left + 24 - left);
+    else if (left < box.left + 24) dx = box.left + 24 - left;
     if (!dx && !dy) return;
     const v = rf.getViewport();
     rf.setViewport({ x: v.x + dx, y: v.y + dy, zoom: v.zoom }, { duration: 300 });
@@ -1545,8 +1593,10 @@ function Editor({
           </div>
         )}
       <div
-        className="canvas"
+        className={"canvas" + (expanded.size ? " carding" : "")}
         ref={wrapRef}
+        onMouseMove={(e) => showNear(e.clientX, e.clientY)}
+        onMouseLeave={() => showNear(-1e6, -1e6)}
         onDoubleClick={(e) => {
           if ((e.target as HTMLElement).classList.contains("react-flow__pane")) addAt(e.clientX, e.clientY);
         }}
@@ -1575,7 +1625,10 @@ function Editor({
             e.preventDefault();
             setMenu({ x: e.clientX, y: e.clientY, at: { x: e.clientX, y: e.clientY } });
           }}
-          onPaneClick={() => setMenu(null)}
+          onPaneClick={() => {
+            setMenu(null);
+            if (expanded.size) setExpanded(new Set()); // clicking the blurred map closes the card
+          }}
           onMoveStart={() => setMenu(null)}
           onEdgeClick={(_e, edge) => {
             if (!edge.id.startsWith("link-")) return;
