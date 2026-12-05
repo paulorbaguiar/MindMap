@@ -10,6 +10,7 @@ import { spring } from "./lib/motion";
 import {
   applyTemplate,
   blueprint,
+  clampPct,
   COLORS,
   DEFAULT_TONE,
   deleteTemplate,
@@ -20,6 +21,7 @@ import {
   newModule,
   pinnedModule,
   SIZES,
+  startsAtZero,
   toneVars,
   STATUSES,
   statusLabel,
@@ -112,6 +114,22 @@ export function ModuleMini({ m }: { m: Module }) {
         </span>
       </div>
     );
+  if (m.kind === "percent")
+    return (
+      <div className="mini mini-progress" title={moduleSummary(m)}>
+        <span className="bar">
+          <span style={{ width: clampPct(m.current) + "%" }} />
+        </span>
+        <span className="mini-txt">{clampPct(m.current)}%</span>
+      </div>
+    );
+  if (m.kind === "counter")
+    return (
+      <div className="mini mini-counter" title={moduleSummary(m)}>
+        {m.title ? <span className="mini-txt opacity-70">{m.title}</span> : null}
+        <b>{m.current ?? 0}</b>
+      </div>
+    );
   if (m.kind === "status")
     return <div className={"mini mini-status st-" + (m.status ?? "none")}>{statusLabel(m.status) || "No status"}</div>;
   if (m.kind === "rating")
@@ -126,6 +144,51 @@ export function ModuleMini({ m }: { m: Module }) {
     <div className="mini" title={moduleSummary(m)}>
       {moduleSummary(m) || kindLabel(m.kind)}
     </div>
+  );
+}
+
+/** The big number of a module; pops softly when it changes. */
+function BigNum({ value, children }: { value: string; children?: React.ReactNode }) {
+  return (
+    <div className="big-num">
+      <motion.b key={value} initial={{ scale: 0.86, opacity: 0.4 }} animate={{ scale: 1, opacity: 1 }} transition={spring.snappy} style={{ transformOrigin: "left bottom" }}>
+        {value}
+      </motion.b>
+      {children ? <span>{children}</span> : null}
+    </div>
+  );
+}
+
+/** A 0–100 slider: moves freely while dragging, saves once on release (one ⌘Z step). */
+function PercentSlider({ value, onSet }: { value: number; onSet: (v: number) => void }) {
+  const [v, setV] = useState(value);
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (!dragging.current) setV(value);
+  }, [value]);
+  const commit = () => {
+    dragging.current = false;
+    if (v !== value) onSet(v);
+  };
+  return (
+    <input
+      type="range"
+      className="pct-slider nodrag"
+      min={0}
+      max={100}
+      step={1}
+      value={v}
+      style={{ "--pct": v + "%" } as React.CSSProperties}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        dragging.current = true;
+      }}
+      onChange={(e) => setV(Number(e.target.value))}
+      onPointerUp={commit}
+      onKeyUp={commit}
+      onBlur={commit}
+      onKeyDown={(e) => e.stopPropagation()}
+    />
   );
 }
 
@@ -212,6 +275,36 @@ export function ModuleEditor({
             <SavedText className="num" type="number" value={m.total != null ? String(m.total) : ""} placeholder="total" onSave={(v) => set({ total: numOrUndef(v) })} />
           </div>
           <SavedText value={m.unit ?? ""} placeholder="Unit (pages, episodes, %…)" onSave={(v) => set({ unit: v })} />
+        </>
+      );
+      break;
+    case "percent": {
+      const p = clampPct(m.current);
+      body = (
+        <>
+          <SavedText className="me-title" value={m.title ?? ""} placeholder="Title (Course, Reading…)" onSave={(v) => set({ title: v })} />
+          <BigNum value={p + "%"}>{p >= 100 ? "done" : "of 100%"}</BigNum>
+          <PercentSlider value={p} onSet={(v) => set({ current: v })} />
+          <div className="me-row">
+            <button onClick={() => set({ current: clampPct(p - 5) })}>−5</button>
+            <SavedText className="num" type="number" value={String(p)} onSave={(v) => set({ current: clampPct(numOrUndef(v)) })} />
+            <span className="opacity-60">%</span>
+            <button onClick={() => set({ current: clampPct(p + 5) })}>+5</button>
+          </div>
+        </>
+      );
+      break;
+    }
+    case "counter":
+      body = (
+        <>
+          <SavedText className="me-title" value={m.title ?? ""} placeholder="Label (optional)" onSave={(v) => set({ title: v })} />
+          <BigNum value={String(m.current ?? 0)} />
+          <div className="me-row">
+            <button onClick={() => set({ current: (m.current ?? 0) - 1 })}>−</button>
+            <SavedText className="num" type="number" value={String(m.current ?? 0)} onSave={(v) => set({ current: numOrUndef(v) ?? 0 })} />
+            <button onClick={() => set({ current: (m.current ?? 0) + 1 })}>+</button>
+          </div>
         </>
       );
       break;
@@ -462,7 +555,7 @@ export function ThingEditor({
 
 /** A new module of this kind, with a sensible start (the first note is "Where I left off"). */
 export const starterModule = (t: Thing, k: ModuleKind): Module =>
-  newModule(k, k === "note" && !(t.modules ?? []).some((x) => x.kind === "note") ? { title: "Where I left off" } : k === "progress" ? { current: 0 } : {});
+  newModule(k, k === "note" && !(t.modules ?? []).some((x) => x.kind === "note") ? { title: "Where I left off" } : startsAtZero(k) ? { current: 0 } : {});
 
 /**
  * Give a bubble a category (a template) by name: an existing one, a new one
@@ -491,16 +584,46 @@ export function setCategory(edit: EditThing, lib: Library, t: Thing, name?: stri
  */
 export function CategoryPicker({ t, lib, edit, compact }: { t: Thing; lib: Library; edit: EditThing; compact?: boolean }) {
   const tpls = lib.templates ?? [];
+  const current = tpls.find((x) => x.id === t.templateId);
+  // closed: only the bubble's own category shows; click it to see the others
+  const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const commit = () => {
     if (name.trim()) setCategory(edit, lib, t, name);
     setName("");
     setAdding(false);
+    setOpen(false);
   };
+  if (!open)
+    return (
+      <div className={"cat-picker" + (compact ? " compact" : "")}>
+        {current ? (
+          <motion.button
+            key={current.id}
+            layout="position"
+            className="cat-chip on"
+            style={toneVars(current.color ?? DEFAULT_TONE) as React.CSSProperties}
+            title="Change category"
+            initial={{ scale: 0.9, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            whileTap={{ scale: 0.95 }}
+            transition={spring.snappy}
+            onClick={() => setOpen(true)}
+          >
+            {current.name}
+            <span className="opacity-70">⌄</span>
+          </motion.button>
+        ) : (
+          <button className="cat-chip add" onClick={() => setOpen(true)} title="Give this bubble a category">
+            + Category
+          </button>
+        )}
+      </div>
+    );
   return (
     <div className={"cat-picker" + (compact ? " compact" : "")}>
-      {tpls.map((x) => {
+      {tpls.map((x, i) => {
         const on = x.id === t.templateId;
         return (
           <motion.button
@@ -510,10 +633,14 @@ export function CategoryPicker({ t, lib, edit, compact }: { t: Thing; lib: Libra
             className={"cat-chip" + (on ? " on" : "")}
             style={toneVars(x.color ?? DEFAULT_TONE) as React.CSSProperties}
             title={on ? "Remove this category" : `Make it a ${x.name}`}
-            animate={{ scale: on ? [1, 1.08, 1] : 1 }}
+            initial={{ scale: 0.85, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
             whileTap={{ scale: 0.95 }}
-            transition={spring.snappy}
-            onClick={() => setCategory(edit, lib, t, on ? undefined : x.name)}
+            transition={{ ...spring.snappy, delay: Math.min(i, 8) * 0.025 }}
+            onClick={() => {
+              setCategory(edit, lib, t, on ? undefined : x.name);
+              setOpen(false);
+            }}
           >
             {on && (
               <motion.span initial={{ scale: 0, rotate: -90 }} animate={{ scale: 1, rotate: 0 }} transition={spring.snappy}>
@@ -545,9 +672,14 @@ export function CategoryPicker({ t, lib, edit, compact }: { t: Thing; lib: Libra
           onBlur={commit}
         />
       ) : (
-        <button className="cat-chip add" onClick={() => setAdding(true)} title="Make a new category from this bubble">
-          + New
-        </button>
+        <>
+          <button className="cat-chip add" onClick={() => setAdding(true)} title="Make a new category from this bubble">
+            + New
+          </button>
+          <button className="cat-chip add" onClick={() => setOpen(false)} title="Close the list">
+            Done
+          </button>
+        </>
       )}
     </div>
   );

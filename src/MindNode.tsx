@@ -174,11 +174,11 @@ function PlusHandle({ id, side }: { id: string; side: Side }) {
   );
 }
 
-/** Is this bubble finished: status Done, or every progress bar full? */
+/** Is this bubble finished: status Done, or every progress bar / percentage full? */
 function isDone(d: MindNodeData) {
   if (d.status === "done") return true;
-  const bars = d.modules.filter((m) => m.kind === "progress" && m.total);
-  return bars.length > 0 && bars.every((m) => (m.current ?? 0) >= (m.total ?? 0));
+  const bars = d.modules.filter((m) => (m.kind === "progress" && m.total) || m.kind === "percent");
+  return bars.length > 0 && bars.every((m) => (m.current ?? 0) >= (m.kind === "percent" ? 100 : m.total ?? 0));
 }
 
 /**

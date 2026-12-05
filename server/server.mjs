@@ -244,7 +244,7 @@ async function migrateLibrary() {
       const slot = (x) => x.kind + ":" + (x.kind === "status" ? "" : String(x.title ?? x.key ?? "").toLowerCase());
       const have = new Set(mods.map(slot));
       for (const b of tpl.modules)
-        if (!have.has(slot(b))) mods.push({ ...b, id: uid(), ...(b.kind === "progress" ? { current: 0 } : {}) });
+        if (!have.has(slot(b))) mods.push({ ...b, id: uid(), ...(["progress", "percent", "counter"].includes(b.kind) ? { current: 0 } : {}) });
     }
     if (t.lifecycle !== "unsorted" && t.lifecycle !== "archived") delete t.lifecycle;
     for (const k of ["type", "fields", "leftOff", "shape", "checkbox", "done"]) delete t[k];
