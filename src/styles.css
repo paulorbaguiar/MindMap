@@ -532,3 +532,25 @@ button:active:not(:disabled) { transform: scale(0.95); transition-duration: 90ms
   *, *::before, *::after { animation: none !important; transition: none !important; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* ---------------------------------------------------------------- v0.9 flower
+   The main bubble grows children on four sides; branches keep growing outward.
+   The + and the collapse button sit on the side a branch grows towards. */
+.mind-node.root { box-shadow: var(--shadow); }
+.mind-node.root:hover { box-shadow: var(--shadow-hi); }
+
+.mind-node .plus { --tx: 0px; --ty: -50%; transform: translate(var(--tx), var(--ty)) scale(0.6); }
+.mind-node:hover .plus, .mind-node.selected .plus { transform: translate(var(--tx), var(--ty)) scale(1); }
+.mind-node .plus.side-r, .mind-node.root .plus.side-r { right: -62px; left: auto; top: 50%; bottom: auto; }
+.mind-node .plus.side-l, .mind-node.root .plus.side-l { left: -62px; right: auto; top: 50%; bottom: auto; }
+.mind-node .plus.side-b, .mind-node.root .plus.side-b { --tx: -50%; --ty: 0px; left: 50%; right: auto; top: auto; bottom: -56px; }
+.mind-node .plus.side-t, .mind-node.root .plus.side-t { --tx: -50%; --ty: 0px; left: 50%; right: auto; top: -56px; bottom: auto; }
+
+.mind-node .toggle { --tx: 0px; --ty: -50%; transform: translate(var(--tx), var(--ty)); }
+.mind-node .toggle:active { transform: translate(var(--tx), var(--ty)) scale(0.94); }
+.mind-node.dir-l:not(.root) .toggle { left: -15px; right: auto; }
+.mind-node.dir-b:not(.root) .toggle { --tx: -50%; --ty: 0px; left: 50%; right: auto; top: auto; bottom: -15px; }
+.mind-node.dir-t:not(.root) .toggle { --tx: -50%; --ty: 0px; left: 50%; right: auto; top: -15px; }
+
+/* a short heads-up (a bubble is full, things went to Unsorted) */
+.snackbar.notice { top: auto; bottom: 110px; }

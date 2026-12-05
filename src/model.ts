@@ -94,7 +94,9 @@ export type MNode = {
   children: string[];
   collapsed?: boolean;
   kind?: "inbox";
-  /** where the user dropped this bubble (map coordinates); unset = automatic layout */
+  /** for a child of the map's main bubble: which side of it the bubble grows from */
+  side?: Side;
+  /** legacy (before v0.9): where the user dropped this bubble. Ignored: the layout is automatic. */
   x?: number;
   y?: number;
 };
@@ -513,14 +515,14 @@ export function splitTags(text: string): { text: string; tag?: string }[] {
 export const clone = (w: World): World => structuredClone(w);
 
 /** New thing placed as a child of `parentId`. Returns the new bubble's (placement) id. */
-export function addChild(w: World, parentId: string, text = "", index?: number, extra: Partial<Thing> = {}): string {
+export function addChild(w: World, parentId: string, text = "", index?: number, extra: Partial<Thing> = {}, side?: Side): string {
   const thingId = uid();
   w.lib.things[thingId] = { id: thingId, text, touchedAt: nowIso(), createdAt: nowIso(), ...extra };
-  return placeThing(w, thingId, parentId, index);
+  return placeThing(w, thingId, parentId, index, side);
 }
 
 /** Put an existing thing on this map under `parentId`. Returns the placement id. */
-export function placeThing(w: World, thingId: string, parentId: string, index?: number): string {
+export function placeThing(w: World, thingId: string, parentId: string, index?: number, side?: Side): string {
   const id = uid();
   const parent = w.map.nodes[parentId];
   w.map.nodes[id] = { id, thingId, parentId, children: [] };
@@ -529,6 +531,7 @@ export function placeThing(w: World, thingId: string, parentId: string, index?: 
   if (index === undefined) parent.children.push(id);
   else parent.children.splice(index, 0, id);
   parent.collapsed = false;
+  settleSide(w.map, parentId, id, side);
   return id;
 }
 
@@ -536,7 +539,7 @@ export function addSibling(w: World, id: string, text = ""): string {
   const n = w.map.nodes[id];
   if (!n.parentId) return addChild(w, id, text);
   const parent = w.map.nodes[n.parentId];
-  return addChild(w, parent.id, text, parent.children.indexOf(id) + 1);
+  return addChild(w, parent.id, text, parent.children.indexOf(id) + 1, {}, n.side);
 }
 
 /**
@@ -575,10 +578,11 @@ export function isWithin(map: MapDoc, id: string, ancestorId: string): boolean {
   return false;
 }
 
-export function move(w: World, id: string, newParentId: string, index?: number): boolean {
+export function move(w: World, id: string, newParentId: string, index?: number, side?: Side): boolean {
   const { map } = w;
   const n = map.nodes[id];
   if (!n.parentId || isWithin(map, newParentId, id)) return false;
+  if (n.parentId !== newParentId && !hasRoom(map, newParentId, side)) return false;
   const oldParent = map.nodes[n.parentId];
   oldParent.children = oldParent.children.filter((c) => c !== id);
   const np = map.nodes[newParentId];
@@ -586,7 +590,8 @@ export function move(w: World, id: string, newParentId: string, index?: number):
   else np.children.splice(index, 0, id);
   np.collapsed = false;
   n.parentId = newParentId;
-  clearPositions(map, id); // let it settle next to its new parent
+  clearPositions(map, id);
+  settleSide(map, newParentId, id, side);
   touch(w, id);
   return true;
 }
@@ -613,20 +618,29 @@ export function countDescendants(map: MapDoc, id: string): number {
  * Each non-empty line becomes a node; indentation (tab or 2+ spaces) nests it
  * under the line above. Leading bullets ("-", "*", "•", "1.") are stripped.
  */
-export function brainDump(w: World, parentId: string, raw: string): number {
+export function brainDump(w: World, parentId: string, raw: string): { placed: number; unsorted: number } {
   const stack: { indent: number; id: string }[] = [{ indent: -1, id: parentId }];
   let count = 0;
+  let spill = 0;
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const indent = line.replace(/\t/g, "  ").match(/^ */)![0].length;
     const text = line.trim().replace(/^([-*•]|\d+[.)])\s+/, "");
     if (!text) continue;
     while (stack.length > 1 && stack[stack.length - 1].indent >= indent) stack.pop();
-    const id = addChild(w, stack[stack.length - 1].id, text);
+    const parent = stack[stack.length - 1].id;
+    if (!parent || !hasRoom(w.map, parent)) {
+      // no room left on the map for it: it waits in Unsorted instead
+      capture(w.lib, text);
+      spill++;
+      stack.push({ indent, id: "" });
+      continue;
+    }
+    const id = addChild(w, parent, text);
     stack.push({ indent, id });
     count++;
   }
-  return count;
+  return { placed: count, unsorted: spill };
 }
 
 // ---- Layout -------------------------------------------------------------
@@ -650,32 +664,191 @@ export function bubbleBox(t: Thing): { w: number; h: number } {
   return { w: si.w, h: 30 + label + line * lines + mini };
 }
 
-/** Left-to-right tidy tree layout of the visible part of the map. */
-export function layout(
+// ---- Flower layout (v0.9) ------------------------------------------------
+// The main bubble sits in the middle; its children grow out of its four sides,
+// at most two per side. Every other bubble holds at most two children, which
+// keep growing outward in the direction of their branch.
+
+export type Side = "r" | "l" | "b" | "t";
+export const SIDE_ORDER: Side[] = ["r", "l", "b", "t"];
+export const SIDE_NAMES: Record<Side, string> = { r: "right", l: "left", b: "bottom", t: "top" };
+/** children per side of the main bubble, and per any other bubble */
+export const MAX_PER_SIDE = 2;
+export const MAX_KIDS = 2;
+const V_GAP = 64;
+const H_GAP = 28;
+
+/** Which side each child of `rootId` sits on: its saved side, else the first side with room. */
+export function rootSides(map: MapDoc, rootId: string): Map<string, Side> {
+  const out = new Map<string, Side>();
+  const count: Record<Side, number> = { r: 0, l: 0, b: 0, t: 0 };
+  const kids = map.nodes[rootId]?.children ?? [];
+  for (const k of kids) {
+    const sd = map.nodes[k]?.side;
+    if (sd) {
+      out.set(k, sd);
+      count[sd]++;
+    }
+  }
+  let rr = 0;
+  for (const k of kids) {
+    if (out.has(k)) continue;
+    let sd = SIDE_ORDER.find((x) => count[x] < MAX_PER_SIDE);
+    if (!sd) sd = SIDE_ORDER[rr++ % 4]; // an old map with more than 8: spread the extra ones
+    out.set(k, sd);
+    count[sd]++;
+  }
+  return out;
+}
+
+/** Sides of the main bubble that still have room, in fill order. */
+export function freeSides(map: MapDoc, rootId: string): Side[] {
+  const count: Record<Side, number> = { r: 0, l: 0, b: 0, t: 0 };
+  for (const sd of rootSides(map, rootId).values()) count[sd]++;
+  return SIDE_ORDER.filter((x) => count[x] < MAX_PER_SIDE);
+}
+
+/** Can `parentId` take one more child (on `side`, for the main bubble)? */
+export function hasRoom(map: MapDoc, parentId: string, side?: Side): boolean {
+  const n = map.nodes[parentId];
+  if (!n) return false;
+  if (!n.parentId) {
+    const free = freeSides(map, parentId);
+    return side ? free.includes(side) : free.length > 0;
+  }
+  return n.children.length < MAX_KIDS;
+}
+
+/** Put a new child of the main bubble on `side` (or the first side with room). */
+function settleSide(map: MapDoc, parentId: string, id: string, side?: Side) {
+  const p = map.nodes[parentId];
+  if (p.parentId) {
+    delete map.nodes[id].side;
+    return;
+  }
+  // freeze the sides of the others first, so adding one never shuffles them
+  for (const [k, sd] of rootSides(map, parentId)) if (k !== id) map.nodes[k].side = sd;
+  const free = SIDE_ORDER.filter((x) => {
+    let c = 0;
+    for (const k of p.children) if (k !== id && map.nodes[k].side === x) c++;
+    return c < MAX_PER_SIDE;
+  });
+  map.nodes[id].side = side && free.includes(side) ? side : (free[0] ?? "r");
+}
+
+type Box = { x: number; y: number; w: number; h: number };
+type Placed = Map<string, { x: number; y: number; depth: number; dir: Side }>;
+
+/**
+ * Lay out the branch hanging under `id` growing towards `dir`, with `id`'s
+ * box at the origin. Returns the positions (relative) and the branch's bounds.
+ */
+function branch(
   w: World,
-  rootId: string,
+  ids: string[],
+  dir: Side,
+  depth: number,
   visible: (id: string) => boolean,
-): Map<string, { x: number; y: number; depth: number }> {
-  const pos = new Map<string, { x: number; y: number; depth: number }>();
+  out: Placed,
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  const horiz = dir === "r" || dir === "l";
   let cursor = 0;
-  const place = (id: string, depth: number, x: number): number => {
+  const place = (id: string, depth: number, main: number): number => {
     const n = w.map.nodes[id];
     const box = bubbleBox(thing(w, id));
-    const h = box.h;
     const kids = n.collapsed ? [] : n.children.filter(visible);
+    const size = horiz ? box.h : box.w; // cross-axis size
+    const next = horiz
+      ? (k: string) => (dir === "r" ? main + box.w + COL_GAP : main - COL_GAP - bubbleBox(thing(w, k)).w)
+      : (k: string) => (dir === "b" ? main + box.h + V_GAP : main - V_GAP - bubbleBox(thing(w, k)).h);
+    let center: number;
     if (!kids.length) {
-      const y = cursor;
-      cursor += h + ROW_GAP;
-      pos.set(id, { x, y, depth });
-      return y + h / 2;
+      center = cursor + size / 2;
+      cursor += size + (horiz ? ROW_GAP : H_GAP);
+    } else {
+      const cs = kids.map((k) => place(k, depth + 1, next(k)));
+      center = (cs[0] + cs[cs.length - 1]) / 2;
     }
-    const centers = kids.map((k) => place(k, depth + 1, x + box.w + COL_GAP));
-    const c = (centers[0] + centers[centers.length - 1]) / 2;
-    pos.set(id, { x, y: c - h / 2, depth });
-    return c;
+    const cross = center - size / 2;
+    out.set(id, horiz ? { x: main, y: cross, depth, dir } : { x: cross, y: main, depth, dir });
+    return center;
   };
-  place(rootId, 0, 0);
-  return pos;
+  for (const id of ids) {
+    const box = bubbleBox(thing(w, id));
+    place(id, depth, dir === "r" ? 0 : dir === "l" ? -box.w : dir === "b" ? 0 : -box.h);
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const mine = new Set<string>();
+  const stack = [...ids];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (!out.has(id)) continue;
+    mine.add(id);
+    const n = w.map.nodes[id];
+    if (!n.collapsed) stack.push(...n.children);
+  }
+  for (const id of mine) {
+    const p = out.get(id)!;
+    const b = bubbleBox(thing(w, id));
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x + b.w);
+    maxY = Math.max(maxY, p.y + b.h);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function shift(w: World, out: Placed, ids: string[], dx: number, dy: number) {
+  const stack = [...ids];
+  while (stack.length) {
+    const id = stack.pop()!;
+    const p = out.get(id);
+    if (!p) continue;
+    p.x += dx;
+    p.y += dy;
+    stack.push(...w.map.nodes[id].children);
+  }
+}
+
+/** Positions of every visible bubble: the flower around `rootId`. */
+export function place(w: World, rootId: string, visible: (id: string) => boolean): Placed {
+  const out: Placed = new Map();
+  const root = w.map.nodes[rootId];
+  const rb = bubbleBox(thing(w, rootId));
+  const R: Box = { x: -rb.w / 2, y: -rb.h / 2, w: rb.w, h: rb.h };
+  out.set(rootId, { x: R.x, y: R.y, depth: 0, dir: "r" });
+  if (root.collapsed) return out;
+  const kids = root.children.filter(visible);
+  // the map's main bubble flowers out on four sides; a focused bubble grows to the right
+  const sideOf = root.parentId ? new Map(kids.map((k) => [k, "r" as Side])) : rootSides(w.map, rootId);
+  const group = (sd: Side) => kids.filter((k) => sideOf.get(k) === sd);
+  const boxes: Partial<Record<Side, Box>> = {};
+  for (const sd of ["r", "l"] as Side[]) {
+    const ids = group(sd);
+    if (!ids.length) continue;
+    const bb = branch(w, ids, sd, 1, visible, out);
+    // centre the group on the main bubble, a column away from it
+    const dx = sd === "r" ? R.x + R.w + COL_GAP : R.x - COL_GAP;
+    const dy = -(bb.minY + bb.maxY) / 2;
+    shift(w, out, ids, dx, dy);
+    boxes[sd] = { x: bb.minX + dx, y: bb.minY + dy, w: bb.maxX - bb.minX, h: bb.maxY - bb.minY };
+  }
+  for (const sd of ["b", "t"] as Side[]) {
+    const ids = group(sd);
+    if (!ids.length) continue;
+    const bb = branch(w, ids, sd, 1, visible, out);
+    const dx = -(bb.minX + bb.maxX) / 2;
+    let dy = sd === "b" ? R.y + R.h + V_GAP : R.y - V_GAP;
+    // keep clear of the left and right groups where they overlap side by side
+    const x0 = bb.minX + dx, x1 = bb.maxX + dx;
+    for (const o of [boxes.r, boxes.l]) {
+      if (!o || x1 <= o.x - H_GAP || x0 >= o.x + o.w + H_GAP) continue;
+      if (sd === "b") dy = Math.max(dy, o.y + o.h + V_GAP - bb.minY);
+      else dy = Math.min(dy, o.y - V_GAP - bb.maxY);
+    }
+    shift(w, out, ids, dx, dy);
+  }
+  return out;
 }
 
 /** Forget dropped positions of a bubble and everything under it (back to auto layout). */
@@ -702,31 +875,3 @@ export function shiftDescendants(map: MapDoc, id: string, dx: number, dy: number
   }
 }
 
-/**
- * Final positions: a bubble the user dropped somewhere stays there; any other
- * bubble keeps its automatic place relative to its parent, so it follows the
- * parent wherever the parent was moved.
- */
-export function place(
-  w: World,
-  rootId: string,
-  visible: (id: string) => boolean,
-): Map<string, { x: number; y: number; depth: number }> {
-  const tidy = layout(w, rootId, visible);
-  const out = new Map<string, { x: number; y: number; depth: number }>();
-  const walk = (id: string, pf?: { x: number; y: number }, pt?: { x: number; y: number }) => {
-    const t = tidy.get(id);
-    if (!t) return;
-    const n = w.map.nodes[id];
-    const p =
-      n.x != null && n.y != null
-        ? { x: n.x, y: n.y }
-        : pf && pt
-          ? { x: pf.x + t.x - pt.x, y: pf.y + t.y - pt.y }
-          : { x: t.x, y: t.y };
-    out.set(id, { ...p, depth: t.depth });
-    for (const c of n.children) walk(c, p, t);
-  };
-  walk(rootId);
-  return out;
-}

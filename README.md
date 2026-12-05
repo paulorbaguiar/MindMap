@@ -144,3 +144,12 @@ screens rise in, bubbles glide to new places (collapse, tidy up, re-parent) and 
 cards open with a spring and close fast, the Details sheet slides in once and swaps content in place,
 buttons squash on press, and the theme switch is a circular reveal. Everything turns off under
 "Reduce motion" in macOS.
+
+## v0.9: the flower map
+
+The layout is automatic now (dropped positions from older versions are ignored). The main bubble grows
+children on all four sides, at most 2 per side; every other bubble holds at most 2 children, growing
+outward in its branch's direction (`place()` in `model.ts`). Adding re-flows the map with the spring tween.
+Dragging only re-parents (drop on a bubble with room) or, for a main branch, moves it to another side.
+A brain dump that doesn't fit sends the rest to Unsorted. The main bubble has no glow and its color is
+picked in Details.

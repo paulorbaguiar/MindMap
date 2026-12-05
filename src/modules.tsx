@@ -496,17 +496,29 @@ function TemplateList({ lib }: { lib: Library }) {
   );
 }
 
-export function ColorPicker({ value, fallback, onPick }: { value?: string; fallback?: string; onPick: (c?: string) => void }) {
+export function ColorPicker({
+  value,
+  fallback,
+  onPick,
+  strong,
+}: {
+  value?: string;
+  fallback?: string;
+  onPick: (c?: string) => void;
+  /** show the bold accent shades (the main bubble uses those) */
+  strong?: boolean;
+}) {
+  const bg = (k: string) => (strong ? `var(--c-${k}-v)` : COLORS[k]?.bg);
   return (
     <div className="swatches">
       <button
         className={"sw" + (!value ? " on" : "")}
-        style={{ background: COLORS[fallback ?? DEFAULT_TONE]?.bg, borderColor: COLORS[fallback ?? DEFAULT_TONE]?.border }}
-        title={fallback ? "Template color" : "Default (blue)"}
+        style={{ background: strong ? "var(--root)" : bg(fallback ?? DEFAULT_TONE), borderColor: COLORS[fallback ?? DEFAULT_TONE]?.border }}
+        title={strong ? "Default" : fallback ? "Template color" : "Default (blue)"}
         onClick={() => onPick(undefined)}
       />
       {Object.entries(COLORS).map(([k, c]) => (
-        <button key={k} className={"sw" + (value === k ? " on" : "")} style={{ background: c.bg, borderColor: c.border }} title={k} onClick={() => onPick(k)} />
+        <button key={k} className={"sw" + (value === k ? " on" : "")} style={{ background: bg(k), borderColor: c.border }} title={k} onClick={() => onPick(k)} />
       ))}
     </div>
   );
