@@ -9,7 +9,7 @@
 export type Lifecycle = "unsorted" | "archived";
 export type Size = "s" | "m" | "l";
 
-export type ModuleKind = "progress" | "field" | "status" | "note" | "image" | "checklist" | "link" | "rating";
+export type ModuleKind = "progress" | "percent" | "counter" | "field" | "status" | "note" | "image" | "checklist" | "link" | "rating";
 export type StatusValue = "want" | "doing" | "paused" | "done" | "dropped";
 export type CheckItem = { id: string; text: string; done?: boolean };
 
@@ -20,6 +20,7 @@ export type CheckItem = { id: string; text: string; done?: boolean };
  *  status: status                          note: title, text
  *  image: file, caption                    checklist: title, items
  *  link: url, label                        rating: rating (1-5)
+ *  percent: title, current (0-100)        counter: title, current, unit
  */
 export type Module = {
   id: string;
@@ -140,6 +141,8 @@ export const sizeInfo = (s?: Size) => SIZES.find((x) => x.key === (s ?? "m")) ??
 
 export const MODULE_KINDS: { kind: ModuleKind; label: string; hint: string }[] = [
   { kind: "progress", label: "Progress", hint: "How far along: pages, episodes, %…" },
+  { kind: "percent", label: "Percentage", hint: "Just a % out of 100, like a course 40% done" },
+  { kind: "counter", label: "Counter", hint: "A plain number to count up or down, no total" },
   { kind: "status", label: "Status", hint: "Want / In progress / Paused / Done / Dropped" },
   { kind: "note", label: "Note", hint: "Free text, like where you left off" },
   { kind: "field", label: "Field", hint: "A name and a value, like Author: Tolkien" },
@@ -209,7 +212,7 @@ export function pinnedModule(t: Thing): Module | undefined {
   if (!ms.length) return undefined;
   const p = t.pinned && ms.find((m) => m.id === t.pinned);
   if (p) return p;
-  for (const k of ["progress", "status", "rating", "checklist"] as ModuleKind[]) {
+  for (const k of ["progress", "percent", "counter", "status", "rating", "checklist"] as ModuleKind[]) {
     const m = ms.find((x) => x.kind === k);
     if (m) return m;
   }
@@ -228,12 +231,18 @@ export function blueprint(m: Module): Module {
   if (m.kind === "checklist") out.items = (m.items ?? []).map((i) => ({ id: uid(), text: i.text }));
   return out;
 }
-const fromBlueprint = (m: Module): Module => ({ ...blueprint(m), ...(m.kind === "progress" ? { current: 0 } : {}) });
+const fromBlueprint = (m: Module): Module => ({ ...blueprint(m), ...(startsAtZero(m.kind) ? { current: 0 } : {}) });
+/** Kinds whose number starts at 0 (shown as 0, not empty). */
+export const startsAtZero = (k: ModuleKind) => k === "progress" || k === "percent" || k === "counter";
+/** A percentage kept within 0–100. */
+export const clampPct = (n?: number) => Math.max(0, Math.min(100, Math.round(n ?? 0)));
 
 /** A module nobody has filled in yet. */
 export function isEmptyModule(m: Module): boolean {
   switch (m.kind) {
     case "progress":
+    case "percent":
+    case "counter":
       return !m.current;
     case "field":
       return !m.value?.trim();
@@ -288,6 +297,10 @@ export function moduleSummary(m: Module): string {
   switch (m.kind) {
     case "progress":
       return `${m.title ? m.title + ": " : ""}${m.current ?? 0}${m.total ? " / " + m.total : ""}${m.unit ? " " + m.unit : ""}`;
+    case "percent":
+      return `${m.title ? m.title + ": " : ""}${clampPct(m.current)}%`;
+    case "counter":
+      return `${m.title ? m.title + ": " : ""}${m.current ?? 0}${m.unit ? " " + m.unit : ""}`;
     case "field":
       return `${m.key || "Field"}: ${m.value ?? ""}`;
     case "status":
