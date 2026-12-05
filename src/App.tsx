@@ -393,7 +393,7 @@ export default function App() {
       }
       transition={{ ...spring.gentle, opacity: fade(dur.slow), filter: fade(dur.slow) }}
     >
-      <aside className="z-[2] flex w-64 shrink-0 flex-col gap-1 overflow-hidden border-r border-sidebar-border bg-sidebar px-3 pt-4 pb-3 text-sidebar-foreground">
+      <aside className="z-[2] m-2.5 flex w-64 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-sidebar-border bg-sidebar px-3 pt-4 pb-3 text-sidebar-foreground shadow-md">
         <div className="flex cursor-default items-center gap-2.5 px-2 pt-1 pb-4 font-display text-xl font-bold tracking-tight">
           <Logo size={30} interactive gap="var(--sidebar)" />
           MindMap
