@@ -19,6 +19,7 @@ import {
 } from "./model";
 import { ThingEditor, type EditThing } from "./modules";
 import { shapeFor } from "./shapes";
+import { Deck, type DeckCard } from "./Deck";
 
 const ago = (iso?: string) => {
   if (!iso) return "";
@@ -330,28 +331,13 @@ export function Atlas({
     </li>
   );
 
-  return (
-    <div className="view atlas">
-      <div className="view-head">
-        <h1 className="display">{greeting()}</h1>
-        <p className="sub">
-          {areas.length} area{areas.length === 1 ? "" : "s"} · {maps.length} map{maps.length === 1 ? "" : "s"} · {thingCount} thing
-          {thingCount === 1 ? "" : "s"}
-          {unsortedCount > 0 && (
-            <>
-              {" · "}
-              <button className="text-btn" onClick={onShowUnsorted}>
-                {unsortedCount} unsorted
-              </button>
-            </>
-          )}
-        </p>
-      </div>
-      <Rediscover {...rediscover} compact />
-      <h2 className="section-title">Areas</h2>
-      <div className="area-grid">
-        {areas.map((a, i) => (
-          <section key={a.id} className="area-card" style={toneVars(AREA_TONES[i % AREA_TONES.length]) as React.CSSProperties}>
+  const deckCards: DeckCard[] = [
+    ...areas.map((a, i) => ({
+      id: a.id,
+      label: a.name,
+      tone: AREA_TONES[i % AREA_TONES.length],
+      node: (
+          <section className="area-card" style={toneVars(AREA_TONES[i % AREA_TONES.length]) as React.CSSProperties}>
             <header>
               <strong
                 onDoubleClick={() => {
@@ -363,11 +349,11 @@ export function Atlas({
                 {a.name}
               </strong>
               <span className="area-tools">
-                <button title="Move left" disabled={i === 0} onClick={() => setAreas((as) => void as.splice(i - 1, 0, as.splice(i, 1)[0]))}>
+                <button title="Earlier in the deck" disabled={i === 0} onClick={() => setAreas((as) => void as.splice(i - 1, 0, as.splice(i, 1)[0]))}>
                   ←
                 </button>
                 <button
-                  title="Move right"
+                  title="Later in the deck"
                   disabled={i === areas.length - 1}
                   onClick={() => setAreas((as) => void as.splice(i + 1, 0, as.splice(i, 1)[0]))}
                 >
@@ -401,8 +387,15 @@ export function Atlas({
               + New map
             </button>
           </section>
-        ))}
-        {unfiled.length > 0 && (
+      ),
+    })),
+    ...(unfiled.length
+      ? [
+          {
+            id: "__unfiled",
+            label: "Not in an area",
+            tone: "gray",
+            node: (
           <section className="area-card unfiled">
             <header>
               <strong>Not in an area</strong>
@@ -414,10 +407,36 @@ export function Atlas({
             </ul>
             <p className="hint small">Use ⋯ to move a map into an area.</p>
           </section>
-        )}
-        <section className="area-card ghost">
+            ),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <div className="view atlas">
+      <div className="view-head">
+        <h1 className="display">{greeting()}</h1>
+        <p className="sub">
+          {areas.length} area{areas.length === 1 ? "" : "s"} · {maps.length} map{maps.length === 1 ? "" : "s"} · {thingCount} thing
+          {thingCount === 1 ? "" : "s"}
+          {unsortedCount > 0 && (
+            <>
+              {" · "}
+              <button className="text-btn" onClick={onShowUnsorted}>
+                {unsortedCount} unsorted
+              </button>
+            </>
+          )}
+        </p>
+      </div>
+      <Rediscover {...rediscover} compact />
+      <h2 className="section-title">Areas</h2>
+      <Deck
+        cards={deckCards}
+        footer={
           <button
-            className="add"
+            className="deck-add"
             onClick={() => {
               const n = prompt("Name of the new area", "");
               if (n?.trim()) setAreas((as) => void as.push({ id: Math.random().toString(36).slice(2, 10), name: n.trim(), mapIds: [] }));
@@ -425,8 +444,8 @@ export function Atlas({
           >
             + Add area
           </button>
-        </section>
-      </div>
+        }
+      />
     </div>
   );
 }

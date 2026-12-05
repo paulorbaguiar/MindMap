@@ -171,3 +171,9 @@ picked in Details.
 - **New mark and app icon:** a soft cookie center with four petals swirling around it (`src/Logo.tsx`, `mac/make-icon.swift`).
 - **Opening screen:** the mark blooms, the name stretches in, then it opens onto the app. Once per launch; click or any key skips it.
 - Press ripples on the main buttons, and big titles stretch into place.
+
+## v0.11: the Atlas deck
+
+- Areas on the Atlas are a deck of cards (`src/Deck.tsx`, after Aceternity UI's Card Stack, made scroll-driven and restyled in M3). Scroll down over the deck and the top card swoops down and slips to the back; scroll up and the last card comes up from behind onto the top. Arrow keys do the same when the deck has focus, and clicking a card peeking out behind brings it forward.
+- Under the deck, an index of every area (with its color and a "3 / 6" count) jumps straight to any card, next to "+ Add area".
+- With reduced motion, cards switch without the swoop.
