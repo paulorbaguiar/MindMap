@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { DUR, reducedMotion, revealFrom, spring, usePresence } from "./motion";
+import { DUR, navTransition, reducedMotion, revealFrom, spring, usePresence } from "./motion";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -61,7 +61,9 @@ import {
   type World,
 } from "./model";
 import { ColorPicker, SavedText, starterModule, TemplateManager, ThingEditor, type EditThing } from "./modules";
-import { COOKIE_LOGO, shapeFor } from "./shapes";
+import { shapeFor } from "./shapes";
+import { Logo } from "./Logo";
+import { Splash, useSplash } from "./Splash";
 import { MindNode, UICtx, type MindFlowNode, type UIState } from "./MindNode";
 import { Atlas, CaptureBox, Rediscover, rediscoverPatch, SearchBox, ThingCard, type RediscoverAction } from "./Views";
 
@@ -154,6 +156,7 @@ function applyPatch(t: Thing, patch: Partial<Thing>) {
 }
 
 export default function App() {
+  const splash = useSplash();
   const [maps, setMaps] = useState<api.MapMeta[]>([]);
   const [view, setView] = useState<View>("atlas");
   const [world, setWorld] = useState<World | null>(null);
@@ -212,9 +215,13 @@ export default function App() {
       normalize(w);
       libRef.current = w.lib;
       setPlaces(await api.loadPlaces());
-      setAction(act);
-      setWorld(w);
-      setView("map");
+      navTransition(() =>
+        flushSync(() => {
+          setAction(act);
+          setWorld(w);
+          setView("map");
+        }),
+      );
       lastMap.current = id;
       localStorage.setItem(LAST_KEY, id);
     } catch (e) {
@@ -226,8 +233,12 @@ export default function App() {
     async (v: "atlas" | "rediscover") => {
       if (editorApi.current) await editorApi.current.flush();
       editorApi.current = null;
-      setWorld(null);
-      setView(v);
+      navTransition(() =>
+        flushSync(() => {
+          setWorld(null);
+          setView(v);
+        }),
+      );
       refreshPlaces();
     },
     [refreshPlaces],
@@ -349,12 +360,12 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <>
+    {splash.phase !== "gone" && <Splash phase={splash.phase} onSkip={splash.skip} />}
+    <div className={"app" + (splash.phase === "leaving" ? " app-enter" : splash.phase === "show" ? " app-waiting" : "")}>
       <aside className="sidebar">
         <div className="brand">
-          <svg viewBox="0 0 100 100" aria-hidden>
-            <path d={COOKIE_LOGO} />
-          </svg>
+          <Logo size={34} gap="var(--surface-1)" />
           MindMap
         </div>
         <button className="fab-extended" onClick={() => setCaptureOpen(true)} title="Quick capture into Unsorted">
@@ -371,7 +382,7 @@ export default function App() {
             <span className="ic">⌕</span> Search <kbd>⌘K</kbd>
           </button>
           <button onClick={() => setTemplatesOpen(true)}>
-            <span className="ic">◈</span> Templates
+            <span className="ic">◈</span> Categories
           </button>
         </nav>
         <div className="side-maps">
@@ -381,7 +392,7 @@ export default function App() {
               <ul>
                 {g.maps.map((m) => (
                   <li key={m.id} className={view === "map" && m.id === world?.map.id ? "active" : ""}>
-                    <span className="map-title" onClick={() => (view !== "map" || m.id !== world?.map.id) && open(m.id)}>
+                    <span className="map-title" data-morph onClick={() => (view !== "map" || m.id !== world?.map.id) && open(m.id)}>
                       <svg className="map-shape" viewBox="0 0 100 100" aria-hidden>
                         <path d={shapeFor(m.id)} />
                       </svg>
@@ -401,7 +412,7 @@ export default function App() {
         </div>
         <div className="unsorted-box" id="unsorted">
           <div className="unsorted-head">
-            Unsorted <span className="count">{unsorted.length}</span>
+            Unsorted <span className="count" key={unsorted.length}>{unsorted.length}</span>
           </div>
           {unsorted.length === 0 ? (
             <p className="side-hint">Everything you capture with ⌘N lands here. Drag it onto a map later.</p>
@@ -521,6 +532,7 @@ export default function App() {
         />
       )}
     </div>
+    </>
   );
 }
 
@@ -728,6 +740,8 @@ function Editor({
   const [nodes, setNodes, onNodesChange] = useNodesState<MindFlowNode>([]);
   const [syncTick, setSyncTick] = useState(0);
   const tweenRef = useRef(0);
+  const lastViewRoot = useRef<string | null>(null);
+  const [leavingEdges, setLeavingEdges] = useState<Edge[]>([]);
   useEffect(() => () => cancelAnimationFrame(tweenRef.current), []);
   useEffect(() => {
     const out: MindFlowNode[] = [];
@@ -792,10 +806,22 @@ function Editor({
       });
     }
     // glide bubbles from where they are now to their new place; new ones grow out of their parent
-    const before = new Map(rf.getNodes().map((nd) => [nd.id, nd.position]));
+    const prevNodes = rf.getNodes() as MindFlowNode[];
+    const before = new Map(prevNodes.map((nd) => [nd.id, nd.position]));
     const from = new Map<string, { x: number; y: number }>();
     let moves = false;
-    if (before.size && !reducedMotion()) {
+    // keep each bubble's measured size, or React Flow forgets where its handles are
+    // and hides every line until it measures again (lines blinking out mid-motion)
+    // keep the order bubbles were drawn in: moving a bubble in the page restarts its animations
+    const prevIdx = new Map(prevNodes.map((nd, i) => [nd.id, i]));
+    const byPrev = (a: MindFlowNode, b: MindFlowNode) => (prevIdx.get(a.id) ?? 1e9) - (prevIdx.get(b.id) ?? 1e9);
+    out.sort(byPrev);
+    const measured = new Map(prevNodes.map((nd) => [nd.id, nd.measured]));
+    for (const nd of out) if (measured.get(nd.id)) nd.measured = measured.get(nd.id);
+    const sameView = lastViewRoot.current === viewRoot;
+    lastViewRoot.current = viewRoot;
+    const motion = !reducedMotion();
+    if (before.size && motion) {
       for (const nd of out) {
         let p = before.get(nd.id);
         if (!p) {
@@ -807,21 +833,66 @@ function Editor({
         }
       }
     }
+    // new bubbles bloom one after another (a whole map on open, a branch when unfolded)
+    if (motion) {
+      const fresh = out.filter((nd) => !before.has(nd.id) || prevNodes.find((x) => x.id === nd.id)?.className?.includes("is-leaving"));
+      const d0 = Math.min(...fresh.map((nd) => positions.get(nd.id)?.depth ?? 0));
+      // ring by ring outward from where the branch starts, a touch apart within a ring
+      fresh.forEach((nd, k) => {
+        const ring = (positions.get(nd.id)?.depth ?? 0) - d0;
+        nd.style = { "--d": Math.min(ring * 90 + (k % 6) * 14, 520) + "ms" } as React.CSSProperties;
+      });
+    }
+    // bubbles that went away stay a moment to leave: folded ones slide back into
+    // the bubble that hides them, deleted ones pop where they were
+    const outIds = new Set(out.map((nd) => nd.id));
+    const ghosts: MindFlowNode[] = [];
+    if (motion && sameView)
+      for (const nd of prevNodes) {
+        if (outIds.has(nd.id) || nd.className?.includes("is-leaving")) continue;
+        let into: { x: number; y: number } | undefined;
+        if (doc.nodes[nd.id])
+          for (let c = doc.nodes[nd.id].parentId; c && !into; c = doc.nodes[c]?.parentId) into = out.find((o) => o.id === c)?.position;
+        ghosts.push({
+          ...nd,
+          className: "is-leaving " + (into ? "folding" : "popping"),
+          draggable: false,
+          selectable: false,
+          zIndex: -1,
+          position: into ?? nd.position,
+          data: { ...nd.data, expanded: false },
+        });
+        if (into) from.set(nd.id, nd.position);
+        moves = true;
+      }
     cancelAnimationFrame(tweenRef.current);
     if (!moves) {
       setNodes(out);
       return;
     }
+    if (ghosts.length) {
+      const gone = new Set(ghosts.map((g) => g.id));
+      setLeavingEdges(
+        rf
+          .getEdges()
+          .filter((e) => gone.has(e.target) && String(e.className ?? "").includes("tree-edge"))
+          .map((e) => ({ ...e, className: "tree-edge edge-leaving" })),
+      );
+      window.setTimeout(() => setLeavingEdges([]), DUR.default);
+    }
+    const all = [...out, ...ghosts].sort(byPrev);
     const t0 = performance.now();
     const step = (now: number) => {
       const k = Math.min(1, (now - t0) / DUR.default);
       const e = spring(k);
       setNodes(
-        out.map((nd) => {
-          const f = from.get(nd.id);
-          if (!f || k >= 1) return nd;
-          return { ...nd, position: { x: f.x + (nd.position.x - f.x) * e, y: f.y + (nd.position.y - f.y) * e } };
-        }),
+        k >= 1
+          ? out
+          : all.map((nd) => {
+              const f = from.get(nd.id);
+              if (!f) return nd;
+              return { ...nd, position: { x: f.x + (nd.position.x - f.x) * e, y: f.y + (nd.position.y - f.y) * e } };
+            }),
       );
       if (k < 1) tweenRef.current = requestAnimationFrame(step);
     };
@@ -848,6 +919,7 @@ function Editor({
           target: id,
           targetHandle: th,
           type: "default",
+          className: "tree-edge",
           selectable: false,
           style: {
             stroke: toneVars(colorOf(w.lib, thing(w, id)))["--line"],
@@ -880,8 +952,10 @@ function Editor({
         style: { stroke: "var(--outline)", strokeWidth: 3, strokeDasharray: "0.5 9", strokeLinecap: "round", cursor: "pointer" },
       });
     }
+    // lines of bubbles on their way out fade with them
+    for (const e of leavingEdges) if (!out.some((o) => o.id === e.id)) out.push(e);
     return out;
-  }, [positions, w, doc, links, viewRoot, expanded]);
+  }, [positions, w, doc, links, viewRoot, expanded, leavingEdges]);
 
   // keep selection valid
   useEffect(() => {
@@ -1052,6 +1126,11 @@ function Editor({
       if (opening) window.setTimeout(() => revealCard(id), 60);
     },
     editThing: (id) => editThing(id),
+    lib: () => docRef.current.lib,
+    thingOf: (id) => {
+      const n = docRef.current.map.nodes[id];
+      return n ? docRef.current.lib.things[n.thingId] : undefined;
+    },
     addModule: (id, kind) =>
       update((d) => {
         const t = th(d, id);
@@ -1115,7 +1194,17 @@ function Editor({
     const el = wrapRef.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
     if (!box || !el) return;
     const r = el.getBoundingClientRect();
-    const stack = el.querySelector(".module-stack")?.getBoundingClientRect();
+    // the card is still growing in, so work out its final box from its layout size
+    const se = el.querySelector(".module-stack") as HTMLElement | null;
+    const z = rf.getViewport().zoom;
+    const onLeft = !!el.querySelector(".mind-node.dir-l");
+    const stack = se
+      ? (() => {
+          const w = se.offsetWidth * z;
+          const left = onLeft ? r.left - 16 * z - w : r.right + 16 * z;
+          return { left, right: left + w, bottom: r.top + (se.offsetHeight - 8) * z };
+        })()
+      : undefined;
     const bottom = Math.max(r.bottom, stack?.bottom ?? 0);
     const right = Math.max(r.right, stack?.right ?? 0);
     const margin = 110; // the floating toolbar
@@ -1127,7 +1216,7 @@ function Editor({
     else if (left < box.left + 24) dx = box.left + 24 - left;
     if (!dx && !dy) return;
     const v = rf.getViewport();
-    rf.setViewport({ x: v.x + dx, y: v.y + dy, zoom: v.zoom }, { duration: 300 });
+    rf.setViewport({ x: v.x + dx, y: v.y + dy, zoom: v.zoom }, { duration: DUR.slow });
   };
 
   /** Does this thing also sit on another map? (Then removing it here keeps it.) */
@@ -1700,7 +1789,7 @@ function Editor({
             <button
               className={detailsOpen ? "on" : ""}
               onClick={() => setDetailsOpen((o) => !o)}
-              title="Template, size, color, links and other maps of the selected bubble"
+              title="Category, size, color, links and other maps of the selected bubble"
             >
               Details <kbd>D</kbd>
             </button>
@@ -1848,7 +1937,7 @@ function Help({ onClose }: { onClose: () => void }) {
     ["Alt + ↑ / ↓", "Reorder among siblings"],
     ["Space", "Collapse / expand"],
     ["M or the ⌄ on a bubble", "Open / close its card: edit its modules right there"],
-    ["D", "Details: template, size, color, links, other maps"],
+    ["D", "Details: category, size, color, links, other maps"],
     ["P", "Status: Paused / In progress"],
     ["L, then click a bubble", "Link / unlink two bubbles (dotted line)"],
     ["⌘N (or I)", "Quick capture into Unsorted"],

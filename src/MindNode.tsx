@@ -1,8 +1,8 @@
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
-import { sizeInfo, splitTags, stripTags, toneVars, type Module, type Size, type StatusValue } from "./model";
-import { AddModule, ModuleEditor, type EditThing } from "./modules";
-import { usePresence } from "./motion";
+import { sizeInfo, splitTags, stripTags, toneVars, type Library, type Module, type Size, type StatusValue, type Thing } from "./model";
+import { AddModule, CategoryPicker, ModuleEditor, type EditThing } from "./modules";
+import { useListPresence, usePresence } from "./motion";
 import type { Side } from "./model";
 
 export type MindNodeData = {
@@ -50,6 +50,9 @@ export type UIState = {
   toggleExpand: (id: string) => void;
   /** change the thing behind a bubble (modules edited in its open card) */
   editThing: (id: string) => EditThing;
+  /** the library and the thing behind a bubble, read fresh */
+  lib: () => Library;
+  thingOf: (id: string) => Thing | undefined;
   addModule: (id: string, kind: Module["kind"]) => void;
   /** new bubble under this one, ready to type */
   addChildOf: (id: string, side?: Side) => void;
@@ -166,12 +169,66 @@ function PlusHandle({ id, side }: { id: string; side: Side }) {
   );
 }
 
+/** Is this bubble finished: status Done, or every progress bar full? */
+function isDone(d: MindNodeData) {
+  if (d.status === "done") return true;
+  const bars = d.modules.filter((m) => m.kind === "progress" && m.total);
+  return bars.length > 0 && bars.every((m) => (m.current ?? 0) >= (m.total ?? 0));
+}
+
+/**
+ * When a bubble gets finished, a little burst of confetti bubbles flies out of it.
+ * Returns the burst to draw (or nothing).
+ */
+function useCelebrate(d: MindNodeData) {
+  const done = isDone(d);
+  const was = useRef(done);
+  const [shot, setShot] = useState(0);
+  useEffect(() => {
+    if (done && !was.current && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setShot((x) => x + 1);
+      const t = window.setTimeout(() => setShot(0), 1100);
+      was.current = done;
+      return () => window.clearTimeout(t);
+    }
+    was.current = done;
+  }, [done]);
+  if (!shot) return null;
+  const tones = ["blue", "green", "yellow", "pink", "purple", "orange"];
+  return (
+    <div className="burst" key={shot} aria-hidden>
+      {Array.from({ length: 18 }, (_, i) => {
+        const a = (i / 18) * Math.PI * 2 + (i % 2 ? 0.17 : 0);
+        const r = 70 + (i % 3) * 28;
+        return (
+          <i
+            key={i}
+            style={
+              {
+                "--dx": Math.cos(a) * r + "px",
+                "--dy": Math.sin(a) * r * 0.8 + "px",
+                "--rot": (i * 47) % 360 + "deg",
+                "--tone": `var(--c-${tones[i % tones.length]}-line)`,
+                "--delay": (i % 4) * 25 + "ms",
+              } as React.CSSProperties
+            }
+            className={i % 3 === 0 ? "pill" : undefined}
+          />
+        );
+      })}
+      <b className="ring" />
+    </div>
+  );
+}
+
 function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
   const ui = useContext(UICtx);
   const selected = ui.selectedId === id;
   const editing = ui.editingId === id;
   const si = sizeInfo(data.isRoot ? undefined : data.size);
   const stack = usePresence(data.expanded);
+  const mods = useListPresence(data.modules, (m) => m.id);
+  const burst = useCelebrate(data);
   const cls = [
     "mind-node",
     "size-" + si.key,
@@ -222,7 +279,16 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
       ))}
       {!data.isRoot && !editing && data.typeLabel && (
         <div className="node-head">
-          <span className="tpl">{data.typeLabel}</span>
+          <span
+            className="tpl nodrag"
+            title="Change category"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!data.expanded) ui.toggleExpand(id);
+            }}
+          >
+            {data.typeLabel}
+          </span>
         </div>
       )}
       <div className="body">
@@ -243,7 +309,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
       {data.isRoot &&
         (Object.entries(data.sideInfo) as [Side, { count: number; hidden: boolean }][]).map(([sd, info]) => (
           <button
-            key={sd}
+            key={sd + (info.hidden ? "-h" : "")}
             className={"nodrag toggle side-" + sd + (info.hidden ? " folded" : "")}
             title={info.hidden ? `Show the ${info.count} on this side` : "Hide this side"}
             onClick={(e) => {
@@ -270,6 +336,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
         (data.isRoot ? (data.room.length ? data.room : (["r"] as Side[])) : [data.dir]).map((sd) => (
           <PlusHandle key={sd} id={id} side={sd} />
         ))}
+      {burst}
       {stack.mounted && (
         <div
           className={"module-stack nodrag nopan nowheel" + (stack.leaving ? " leaving" : "")}
@@ -278,15 +345,24 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
           onClick={(e) => e.stopPropagation()}
         >
           <div className="stack-scroll">
-          {data.modules.map((m, i) => (
-            <ModuleEditor
-              key={m.id}
-              m={m}
-              pinned={data.pinned?.id === m.id}
-              first={i === 0}
-              last={i === data.modules.length - 1}
-              edit={ui.editThing(id)}
-            />
+          {ui.thingOf(id) && (
+            <div className="card-cat">
+              <div className="card-cat-label">Category</div>
+              <CategoryPicker compact t={ui.thingOf(id)!} lib={ui.lib()} edit={ui.editThing(id)} />
+            </div>
+          )}
+          {mods.map(({ item: m, leaving }, i) => (
+            <div key={m.id} className={"mod-slot" + (leaving ? " leaving" : "")} inert={leaving || undefined}>
+              <div className="mod-inner">
+                <ModuleEditor
+                  m={m}
+                  pinned={data.pinned?.id === m.id}
+                  first={i === 0}
+                  last={i === mods.length - 1}
+                  edit={ui.editThing(id)}
+                />
+              </div>
+            </div>
           ))}
           {data.modules.length === 0 && <p className="stack-empty">No modules yet. Add progress, a status, notes…</p>}
           <AddModule short label="+ Add module" onAdd={(k) => ui.addModule(id, k)} />
