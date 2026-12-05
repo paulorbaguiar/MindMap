@@ -45,8 +45,11 @@ import {
   touch,
   isWithin,
   place,
-  clearPositions,
-  shiftDescendants,
+  freeSides,
+  hasRoom,
+  rootSides,
+  SIDE_NAMES,
+  type Side,
   move,
   newMap,
   NODE_W,
@@ -57,7 +60,7 @@ import {
   type Thing,
   type World,
 } from "./model";
-import { SavedText, starterModule, TemplateManager, ThingEditor, type EditThing } from "./modules";
+import { ColorPicker, SavedText, starterModule, TemplateManager, ThingEditor, type EditThing } from "./modules";
 import { COOKIE_LOGO, shapeFor } from "./shapes";
 import { MindNode, UICtx, type MindFlowNode, type UIState } from "./MindNode";
 import { Atlas, CaptureBox, Rediscover, rediscoverPatch, SearchBox, ThingCard, type RediscoverAction } from "./Views";
@@ -740,11 +743,17 @@ function Editor({
       const mods = t.kind ? [] : t.modules ?? [];
       const open = expanded.has(id) && !t.kind;
       const hidden = n.children.filter((c) => !positions.has(c));
+      const room: Side[] = isRoot
+        ? id === doc.rootId
+          ? freeSides(doc, id)
+          : hasRoom(doc, id) ? ["r"] : []
+        : hasRoom(doc, id) ? [p.dir] : [];
       out.push({
         id,
         type: "mind",
         position: { x: p.x, y: p.y },
         draggable: id !== viewRoot,
+        dragHandle: undefined,
         zIndex: open ? 1000 : undefined,
         data: {
           text: t.text,
@@ -767,6 +776,8 @@ function Editor({
           isInbox: n.kind === "inbox",
           ageDays: t.touchedAt ? Math.floor((now - Date.parse(t.touchedAt)) / DAY) : 0,
           linkCount: linkCounts.get(id) || 0,
+          dir: p.dir,
+          room,
         },
       });
     }
@@ -818,7 +829,8 @@ function Editor({
     for (const id of positions.keys()) {
       const pid = doc.nodes[id].parentId;
       if (id !== viewRoot && pid && positions.has(pid)) {
-        const [sh, th] = sides(positions.get(pid)!, hOf(pid), positions.get(id)!, hOf(id));
+        const dir = positions.get(id)!.dir;
+        const [sh, th] = ({ r: ["s-r", "t-l"], l: ["s-l", "t-r"], b: ["s-b", "t-t"], t: ["s-t", "t-b"] } as const)[dir];
         out.push({
           id: `${pid}-${id}`,
           source: pid,
@@ -921,6 +933,45 @@ function Editor({
     [update, setSelectedId, setEditingId],
   );
 
+  // ---- adding, within the flower's limits ----------------------------------
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeT = useRef<number | undefined>(undefined);
+  const say = (msg: string) => {
+    setNotice(msg);
+    window.clearTimeout(noticeT.current);
+    noticeT.current = window.setTimeout(() => setNotice(null), 3200);
+  };
+  const fullMsg = (pid: string, side?: Side) => {
+    const map = docRef.current.map;
+    if (!map.nodes[pid].parentId)
+      return side && freeSides(map, pid).length
+        ? `The ${SIDE_NAMES[side]} side is full (2 bubbles). Try another side.`
+        : "The main bubble is full: 2 bubbles on each side.";
+    return `“${thing(docRef.current, pid).text || "(empty)"}” already has 2 bubbles. Add under one of them.`;
+  };
+  /** A new child of `pid` (on `side` of the main bubble), if there's room. */
+  const addUnder = (pid: string, side?: Side) => {
+    if (!hasRoom(docRef.current.map, pid, side)) return say(fullMsg(pid, side));
+    createAndEdit((d) => addChild(d, pid, "", undefined, {}, side));
+  };
+  /** A new bubble next to `id` (same parent), if the parent has room. */
+  const addNext = (id: string) => {
+    const pid = docRef.current.map.nodes[id]?.parentId;
+    if (!pid) return addUnder(id);
+    if (!hasRoom(docRef.current.map, pid)) return say(fullMsg(pid));
+    createAndEdit((d) => addSibling(d, id));
+  };
+  /** The side of the main bubble that a point on the canvas lies towards. */
+  const sideToward = (pt: { x: number; y: number }): Side => {
+    const rp = positions.get(viewRoot);
+    const rb = bubbleBox(thing(docRef.current, viewRoot));
+    const cx = (rp?.x ?? 0) + rb.w / 2;
+    const cy = (rp?.y ?? 0) + rb.h / 2;
+    const dx = pt.x - cx;
+    const dy = (pt.y - cy) * 2; // bubbles are wide: favour left/right
+    return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "r" : "l") : dy > 0 ? "b" : "t";
+  };
+
   const ui: UIState = {
     selectedId,
     editingId,
@@ -961,8 +1012,8 @@ function Editor({
           th(d, id).text = text;
           touch(d, id);
         }, !fresh);
-      if (then === "child") createAndEdit((d) => addChild(d, id));
-      if (then === "sibling" && id !== viewRoot) createAndEdit((d) => addSibling(d, id));
+      if (then === "child") addUnder(id);
+      if (then === "sibling" && id !== viewRoot) addNext(id);
     },
     cancelEdit: (id) => {
       setEditingId(null);
@@ -997,7 +1048,7 @@ function Editor({
         t.modules = [...(t.modules ?? []), starterModule(t, kind)];
         touch(d, id);
       }),
-    addChildOf: (id) => createAndEdit((d) => addChild(d, id)),
+    addChildOf: (id, side) => addUnder(id, side),
     toggleCollapse: (id) =>
       update((d) => void (d.map.nodes[id].collapsed = !d.map.nodes[id].collapsed)),
     toggleTag: (t) =>
@@ -1154,10 +1205,11 @@ function Editor({
       let handled = true;
       switch (k) {
         case "Tab":
-          createAndEdit((dd) => addChild(dd, sel));
+          addUnder(sel);
           break;
         case "Enter":
-          createAndEdit((dd) => (sel === viewRoot ? addChild(dd, sel) : addSibling(dd, sel)));
+          if (sel === viewRoot) addUnder(sel);
+          else addNext(sel);
           break;
         case "F2":
         case "e":
@@ -1266,6 +1318,10 @@ function Editor({
     if (action.place) {
       const tid = action.place;
       const have = nodeOfThing(docRef.current.map, tid);
+      if (!have && !hasRoom(docRef.current.map, docRef.current.map.rootId)) {
+        say("The main bubble is full, so it stays in Unsorted. Drag it onto a bubble with room.");
+        return;
+      }
       const nid = have ?? update((d) => placeThing(d, tid, d.map.rootId));
       setSelectedId(nid);
     } else if (action.select) {
@@ -1285,14 +1341,10 @@ function Editor({
     if (have) return reveal(have);
     const target = targetAt(e.clientX, e.clientY, "\u0000");
     const pt = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    const nid = update((d) => {
-      const id = placeThing(d, tid, target ?? viewRoot);
-      if (!target) {
-        d.map.nodes[id].x = Math.round(pt.x - NODE_W / 2);
-        d.map.nodes[id].y = Math.round(pt.y - 19);
-      }
-      return id;
-    });
+    const pid = target ?? viewRoot;
+    const side = !target && pid === docRef.current.map.rootId ? sideToward(pt) : undefined;
+    if (!hasRoom(docRef.current.map, pid, side) && !(side && hasRoom(docRef.current.map, pid))) return say(fullMsg(pid, side));
+    const nid = update((d) => placeThing(d, tid, pid, undefined, side));
     setSelectedId(nid);
   };
 
@@ -1347,29 +1399,35 @@ function Editor({
     dropRef.current = null;
     dragStart.current = null;
     setDropTargetId(null);
+    const map = docRef.current.map;
     if (t) {
-      if (docRef.current.map.nodes[node.id].parentId !== t) {
-        update((d) => move(d, node.id, t));
-        setSelectedId(node.id);
-        return;
+      // dropped on a bubble: it moves under that bubble, if there's room there
+      if (map.nodes[node.id].parentId !== t) {
+        if (hasRoom(map, t)) {
+          update((d) => move(d, node.id, t));
+          setSelectedId(node.id);
+          return;
+        }
+        say(fullMsg(t));
       }
-    } else if (st && st.id === node.id) {
-      const x = Math.round(node.position.x);
-      const y = Math.round(node.position.y);
-      const dx = x - st.at.x;
-      const dy = y - st.at.y;
-      if (dx || dy) {
-        update((d) => {
-          d.map.nodes[node.id].x = x;
-          d.map.nodes[node.id].y = y;
-          shiftDescendants(d.map, node.id, dx, dy);
-          touch(d, node.id);
-        });
-        setSelectedId(node.id);
-        return;
+    } else if (st && st.id === node.id && map.nodes[node.id].parentId === map.rootId && viewRoot === map.rootId) {
+      // a main branch dropped on empty canvas: it switches to the side it was dropped towards
+      const b = bubbleBox(thing(docRef.current, node.id));
+      const sd = sideToward({ x: node.position.x + b.w / 2, y: node.position.y + b.h / 2 });
+      if (sd !== rootSides(map, map.rootId).get(node.id)) {
+        if (hasRoom(map, map.rootId, sd)) {
+          update((d) => {
+            for (const [k, s2] of rootSides(d.map, d.map.rootId)) d.map.nodes[k].side = s2;
+            d.map.nodes[node.id].side = sd;
+            touch(d, node.id);
+          });
+          setSelectedId(node.id);
+          return;
+        }
+        say(fullMsg(map.rootId, sd));
       }
     }
-    setSyncTick((x) => x + 1); // nothing changed: put everything back
+    setSyncTick((x) => x + 1); // everything glides back into its place
   };
 
   // link line dragged out of a bubble's handle
@@ -1403,20 +1461,15 @@ function Editor({
   }, [linkDrag?.id]);
 
   /** New bubble under the view root, placed where the user clicked. */
+  /** Double-click on empty canvas: a new bubble on the main bubble's side nearest the click. */
   const addAt = (clientX: number, clientY: number) => {
     const pt = rf.screenToFlowPosition({ x: clientX, y: clientY });
-    createAndEdit((d) => {
-      const id = addChild(d, viewRoot);
-      d.map.nodes[id].x = Math.round(pt.x - NODE_W / 2);
-      d.map.nodes[id].y = Math.round(pt.y - 19);
-      return id;
-    });
+    addUnder(viewRoot, viewRoot === docRef.current.map.rootId ? sideToward(pt) : undefined);
   };
   const addBubble = () => {
     const d = docRef.current.map;
-    createAndEdit((dd) => addChild(dd, d.nodes[selectedRef.current] ? selectedRef.current : viewRoot));
+    addUnder(d.nodes[selectedRef.current] ? selectedRef.current : viewRoot);
   };
-  const hasFreePositions = useMemo(() => [...positions.keys()].some((id) => doc.nodes[id].x != null), [positions, doc]);
 
   // ---- render -----------------------------------------------------------
   const crumbs: { id: string; text: string }[] = [];
@@ -1478,6 +1531,11 @@ function Editor({
                 Clear
               </button>
             )}
+          </div>
+        )}
+        {notice && (
+          <div className="snackbar notice" key={notice}>
+            {notice}
           </div>
         )}
         {linkFrom && doc.nodes[linkFrom] && (
@@ -1545,14 +1603,14 @@ function Editor({
             items={
               menu.id && doc.nodes[menu.id]
                 ? [
-                    { label: "Create bubble under it", run: () => createAndEdit((d) => addChild(d, menu.id!)) },
+                    { label: "Create bubble under it", run: () => addUnder(menu.id!), disabled: !hasRoom(doc, menu.id) },
                     ...(menu.id !== doc.rootId
                       ? [{ label: expanded.has(menu.id) ? "Close card" : "Open card", run: () => ui.toggleExpand(menu.id!) }]
                       : []),
                     { label: "Details…", run: () => (setSelectedId(menu.id!), setDetailsOpen(true)) },
                     ...(menu.id !== viewRoot
                       ? [
-                          { label: "Create bubble next to it", run: () => createAndEdit((d) => addSibling(d, menu.id!)) },
+                          { label: "Create bubble next to it", run: () => addNext(menu.id!) },
                           {
                             label: doc.nodes[menu.id].children.length
                               ? `Delete bubble (and the ${countDescendants(doc, menu.id)} under it)`
@@ -1616,11 +1674,6 @@ function Editor({
             items={[
               { label: "Undo  ⌘Z", run: undo, disabled: !past.current.length },
               { label: "Redo  ⇧⌘Z", run: redo, disabled: !future.current.length },
-              {
-                label: "Tidy up (automatic layout)",
-                run: () => update((d) => clearPositions(d.map, viewRoot)),
-                disabled: !hasFreePositions,
-              },
               { label: "Close every open card", run: () => setExpanded(new Set()), disabled: !expanded.size },
               { label: (hideArchived ? "✓ " : "") + "Hide archived", run: () => setHideArchived(!hideArchived) },
               ...(allTags.length ? [{ label: (hideTags ? "✓ " : "") + "Hide #tags on bubbles", run: () => setHideTags(!hideTags) }] : []),
@@ -1660,7 +1713,10 @@ function Editor({
           onClose={() => setDumpOpen(false)}
           onAdd={(raw) => {
             const target = doc.nodes[selectedId] ? selectedId : viewRoot;
-            update((d) => brainDump(d, target, raw));
+            let spilled = 0;
+            update((d) => void (spilled = brainDump(d, target, raw).unsorted));
+            if (spilled)
+              say(`No room for ${spilled} of them on the map (2 bubbles per bubble), so they went to Unsorted.`);
             setSelectedId(target);
             setDumpOpen(false);
           }}
@@ -1843,6 +1899,12 @@ function Panel({
       </div>
       {special ? (
         <>
+          {isRoot && !isInbox && (
+            <>
+              <div className="row-label">Color</div>
+              <ColorPicker strong value={t.color} onPick={(c) => setField(id, { color: c })} />
+            </>
+          )}
           <div className="row-label">Notes</div>
           <SavedText
             multiline

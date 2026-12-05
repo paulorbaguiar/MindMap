@@ -3,6 +3,7 @@ import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { sizeInfo, splitTags, stripTags, toneVars, type Module, type Size, type StatusValue } from "./model";
 import { AddModule, ModuleEditor, ModuleMini, type EditThing } from "./modules";
 import { usePresence } from "./motion";
+import type { Side } from "./model";
 
 export type MindNodeData = {
   text: string;
@@ -25,6 +26,10 @@ export type MindNodeData = {
   isInbox: boolean;
   ageDays: number;
   linkCount: number;
+  /** direction this bubble's branch grows in */
+  dir: Side;
+  /** sides where a new child fits (the main bubble can have several) */
+  room: Side[];
 };
 export type MindFlowNode = Node<MindNodeData, "mind">;
 
@@ -45,7 +50,7 @@ export type UIState = {
   editThing: (id: string) => EditThing;
   addModule: (id: string, kind: Module["kind"]) => void;
   /** new bubble under this one, ready to type */
-  addChildOf: (id: string) => void;
+  addChildOf: (id: string, side?: Side) => void;
   toggleCollapse: (id: string) => void;
   toggleTag: (tag: string) => void;
   /** start dragging a link line out of this bubble's + handle */
@@ -123,11 +128,11 @@ const SIDES = [
  * The "+" next to a bubble: click = new bubble under it, drag onto another
  * bubble = link (or unlink) the two.
  */
-function PlusHandle({ id }: { id: string }) {
+function PlusHandle({ id, side }: { id: string; side: Side }) {
   const ui = useContext(UICtx);
   return (
     <button
-      className="plus nodrag nopan"
+      className={"plus nodrag nopan side-" + side}
       title="Click: new bubble under this one · Drag onto another bubble: link them"
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -142,7 +147,7 @@ function PlusHandle({ id }: { id: string }) {
         };
         const up = () => {
           done();
-          ui.addChildOf(id);
+          ui.addChildOf(id, side);
         };
         const done = () => {
           window.removeEventListener("pointermove", move);
@@ -169,6 +174,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
     "size-" + si.key,
     selected && "selected",
     data.isRoot && "root",
+    "dir-" + data.dir,
     data.isTopic && "topic",
     data.status && "status-" + data.status,
     data.archived && "status-archived",
@@ -180,7 +186,9 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
     .join(" ");
 
   const style = data.isRoot
-    ? {}
+    ? data.color
+      ? ({ "--root": toneVars(data.color)["--v"] } as React.CSSProperties)
+      : {}
     : ({ width: si.w, fontSize: si.font, ...toneVars(data.color) } as React.CSSProperties);
   const text = data.text
     ? (ui.hideTags ? ([{ text: stripTags(data.text) || data.text }] as { text: string; tag?: string }[]) : splitTags(data.text)).map((p, i) =>
@@ -246,7 +254,10 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
           {data.collapsed ? `+${data.hiddenCount}` : "−"}
         </button>
       )}
-      {!editing && <PlusHandle id={id} />}
+      {!editing &&
+        (data.isRoot ? (data.room.length ? data.room : (["r"] as Side[])) : [data.dir]).map((sd) => (
+          <PlusHandle key={sd} id={id} side={sd} />
+        ))}
       {stack.mounted && (
         <div
           className={"module-stack nodrag nopan nowheel" + (stack.leaving ? " leaving" : "")}
