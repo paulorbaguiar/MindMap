@@ -15,6 +15,7 @@ import {
   newModule,
   pinnedModule,
   SIZES,
+  toneVars,
   STATUSES,
   statusLabel,
   templateByName,
@@ -390,50 +391,20 @@ export function ThingEditor({
   const tpl = templateOf(lib, t);
   const mods = t.modules ?? [];
   const pin = pinnedModule(t);
-  const [note, setNote] = useState("");
-
-  const chooseTemplate = (name?: string) => {
-    if (!name?.trim()) {
-      if (tpl) edit((tt) => void delete tt.templateId);
-      return;
-    }
-    const existing = templateByName(lib, name);
-    if (existing) {
-      if (existing.id !== t.templateId) edit((tt, l) => applyTemplate(tt, existing, templateOf(l, tt)));
-      setNote("");
-      return;
-    }
-    // a new template, starting from this bubble's modules
-    edit((tt, l) => {
-      const nt: Template = { id: uid(), name: name.trim(), color: tt.color, modules: (tt.modules ?? []).map(blueprint) };
-      l.templates = [...(l.templates ?? []), nt];
-      tt.templateId = nt.id;
-    });
-    setNote(`New template “${name.trim()}” made from this bubble.`);
-  };
 
   return (
     <div className="thing-editor">
       <div className="row-label">
-        Template{" "}
+        Category{" "}
         <button className="link small" onClick={onManageTemplates}>
           manage
         </button>
       </div>
-      <SavedText
-        key={"tpl-" + (tpl?.id ?? "none")}
-        className="tpl-input"
-        list="mm-templates"
-        value={tpl?.name ?? ""}
-        placeholder="None. Type to pick or create (Book, Anime…)"
-        onSave={chooseTemplate}
-      />
-      <TemplateList lib={lib} />
-      {note && <div className="muted small">{note}</div>}
+      <CategoryPicker t={t} lib={lib} edit={edit} />
       {tpl && (
         <button
           className="small-btn"
-          title="Future bubbles with this template start with the modules this one has now"
+          title="Future bubbles in this category start with the modules this one has now"
           onClick={() =>
             edit((tt, l) => {
               const x = (l.templates ?? []).find((y) => y.id === tpl.id);
@@ -485,14 +456,80 @@ export function ThingEditor({
 export const starterModule = (t: Thing, k: ModuleKind): Module =>
   newModule(k, k === "note" && !(t.modules ?? []).some((x) => x.kind === "note") ? { title: "Where I left off" } : k === "progress" ? { current: 0 } : {});
 
-/** The datalist that gives the template box its autocomplete. */
-function TemplateList({ lib }: { lib: Library }) {
+/**
+ * Give a bubble a category (a template) by name: an existing one, a new one
+ * made from this bubble, or none at all.
+ */
+export function setCategory(edit: EditThing, lib: Library, t: Thing, name?: string) {
+  if (!name?.trim()) {
+    if (t.templateId) edit((tt) => void delete tt.templateId);
+    return;
+  }
+  const existing = templateByName(lib, name);
+  if (existing) {
+    if (existing.id !== t.templateId) edit((tt, l) => applyTemplate(tt, existing, templateOf(l, tt)));
+    return;
+  }
+  edit((tt, l) => {
+    const nt: Template = { id: uid(), name: name.trim(), color: tt.color, modules: (tt.modules ?? []).map(blueprint) };
+    l.templates = [...(l.templates ?? []), nt];
+    tt.templateId = nt.id;
+  });
+}
+
+/**
+ * The bubble's category as a row of chips: tap one to switch, tap it again to
+ * clear, or type a new name. Chips wear their category's color.
+ */
+export function CategoryPicker({ t, lib, edit, compact }: { t: Thing; lib: Library; edit: EditThing; compact?: boolean }) {
+  const tpls = lib.templates ?? [];
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const commit = () => {
+    if (name.trim()) setCategory(edit, lib, t, name);
+    setName("");
+    setAdding(false);
+  };
   return (
-    <datalist id="mm-templates">
-      {(lib.templates ?? []).map((x) => (
-        <option key={x.id} value={x.name} />
-      ))}
-    </datalist>
+    <div className={"cat-picker" + (compact ? " compact" : "")}>
+      {tpls.map((x) => {
+        const on = x.id === t.templateId;
+        return (
+          <button
+            key={x.id}
+            className={"cat-chip" + (on ? " on" : "")}
+            style={toneVars(x.color ?? DEFAULT_TONE) as React.CSSProperties}
+            title={on ? "Remove this category" : `Make it a ${x.name}`}
+            onClick={() => setCategory(edit, lib, t, on ? undefined : x.name)}
+          >
+            {on && <span className="cat-tick">✓</span>}
+            {x.name}
+          </button>
+        );
+      })}
+      {adding ? (
+        <input
+          className="cat-new"
+          autoFocus
+          value={name}
+          placeholder="New category"
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") {
+              setName("");
+              setAdding(false);
+            }
+          }}
+          onBlur={commit}
+        />
+      ) : (
+        <button className="cat-chip add" onClick={() => setAdding(true)} title="Make a new category from this bubble">
+          + New
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -514,7 +551,7 @@ export function ColorPicker({
       <button
         className={"sw" + (!value ? " on" : "")}
         style={{ background: strong ? "var(--root)" : bg(fallback ?? DEFAULT_TONE), borderColor: COLORS[fallback ?? DEFAULT_TONE]?.border }}
-        title={strong ? "Default" : fallback ? "Template color" : "Default (blue)"}
+        title={strong ? "Default" : fallback ? "Category color" : "Default (blue)"}
         onClick={() => onPick(undefined)}
       />
       {Object.entries(COLORS).map(([k, c]) => (
@@ -545,10 +582,10 @@ export function TemplateManager({
   return (
     <div className="modal-bg" onMouseDown={onClose}>
       <div className="modal tpl-manager" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>Templates</h3>
+        <h3>Categories</h3>
         <p className="hint">
-          A template is a name, a color and the modules a new bubble starts with. Pick one in a bubble's Details (D), or type
-          a new name there to create one. Any bubble can still take any module.
+          A category is a name, a color and the modules a new bubble starts with. Pick one in a bubble's open card (M) or its Details (D),
+          or make a new one there. Any bubble can still take any module.
         </p>
         <div className="tpl-list">
           {tpls.length === 0 && <p className="muted">No templates yet.</p>}
@@ -580,7 +617,7 @@ export function TemplateManager({
                     <span key={m.id} className="chip">
                       {kindLabel(m.kind)}
                       {m.title || m.key ? `: ${m.title ?? m.key}` : ""}
-                      <button title="Remove from template" onClick={() => change(x.id, (t) => void (t.modules = t.modules.filter((y) => y.id !== m.id)))}>
+                      <button title="Remove from category" onClick={() => change(x.id, (t) => void (t.modules = t.modules.filter((y) => y.id !== m.id)))}>
                         ×
                       </button>
                     </span>
@@ -631,13 +668,13 @@ export function TemplateManager({
         <div className="modal-actions spread">
           <button
             onClick={() => {
-              const name = prompt("Name of the new template (e.g. Anime)");
+              const name = prompt("Name of the new category (e.g. Anime)");
               if (!name?.trim()) return;
-              if (templateByName(lib, name)) return alert("That template already exists.");
+              if (templateByName(lib, name)) return alert("That category already exists.");
               mutate((l) => void (l.templates = [...(l.templates ?? []), { id: uid(), name: name.trim(), modules: [newModule("status")] }]));
             }}
           >
-            + New template
+            + New category
           </button>
           <button className="primary" onClick={onClose}>
             Done

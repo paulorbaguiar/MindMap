@@ -160,3 +160,14 @@ picked in Details.
 - Each side of the main bubble collapses on its own (stored as `hiddenSides` on the root).
 - Bubbles show only their category and name; module previews live in the card.
 - An open card sits beside its bubble, and the rest of the map blurs back until it closes (click the canvas to close).
+
+## v0.10: crank it
+
+- **Categories you can tap.** A bubble's category (what used to be called a template) is picked from colored chips at the top of its open card or in Details; "+ New" makes one from the bubble. Clicking the category label on a bubble opens its card.
+- **Bubbles bloom and fold.** New bubbles grow out of their parent ring by ring; folded branches slide back into the bubble that hides them; deleted ones pop. Lines draw themselves out and pull back in, and no longer blink out while bubbles move.
+- **Modules** grow into the card and shrink away when removed.
+- **Finishing something** (status Done, or every progress bar full) sets off a small burst of confetti bubbles.
+- **Screen changes** morph: the old screen sinks, the new rises, and a map chip flies into the map's main bubble (View Transitions).
+- **New mark and app icon:** a soft cookie center with four petals swirling around it (`src/Logo.tsx`, `mac/make-icon.swift`).
+- **Opening screen:** the mark blooms, the name stretches in, then it opens onto the app. Once per launch; click or any key skips it.
+- Press ripples on the main buttons, and big titles stretch into place.

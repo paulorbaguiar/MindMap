@@ -307,7 +307,7 @@ export function Atlas({
 
   const MapChip = ({ id }: { id: string }) => (
     <li className="map-chip">
-      <span className="go" onClick={() => onOpenMap(id)} title="Open this map">
+      <span className="go" data-morph onClick={() => onOpenMap(id)} title="Open this map">
         <svg className="map-shape" viewBox="0 0 100 100" aria-hidden>
           <path d={shapeFor(id)} />
         </svg>
