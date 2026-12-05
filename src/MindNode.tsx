@@ -1,8 +1,9 @@
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
+import { AnimatePresence, motion, type TargetAndTransition, type Transition } from "motion/react";
 import { sizeInfo, splitTags, stripTags, toneVars, type Library, type Module, type Size, type StatusValue, type Thing } from "./model";
 import { AddModule, CategoryPicker, ModuleEditor, type EditThing } from "./modules";
-import { useListPresence, usePresence } from "./motion";
+import { dur, ease, exit, fade, reducedMotion, spring } from "./lib/motion";
 import type { Side } from "./model";
 
 export type MindNodeData = {
@@ -32,6 +33,10 @@ export type MindNodeData = {
   room: Side[];
   /** the main bubble: how many bubbles hang on each side, and whether that side is folded */
   sideInfo: Partial<Record<Side, { count: number; hidden: boolean }>>;
+  /** ms to wait before blooming in (a branch blooms ring by ring) */
+  enterDelay?: number;
+  /** on its way out: folded into the bubble that hides it, or deleted */
+  leaving?: "folding" | "popping";
 };
 export type MindFlowNode = Node<MindNodeData, "mind">;
 
@@ -185,7 +190,7 @@ function useCelebrate(d: MindNodeData) {
   const was = useRef(done);
   const [shot, setShot] = useState(0);
   useEffect(() => {
-    if (done && !was.current && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (done && !was.current && !reducedMotion()) {
       setShot((x) => x + 1);
       const t = window.setTimeout(() => setShot(0), 1100);
       was.current = done;
@@ -201,34 +206,74 @@ function useCelebrate(d: MindNodeData) {
         const a = (i / 18) * Math.PI * 2 + (i % 2 ? 0.17 : 0);
         const r = 70 + (i % 3) * 28;
         return (
-          <i
+          <motion.i
             key={i}
-            style={
-              {
-                "--dx": Math.cos(a) * r + "px",
-                "--dy": Math.sin(a) * r * 0.8 + "px",
-                "--rot": (i * 47) % 360 + "deg",
-                "--tone": `var(--c-${tones[i % tones.length]}-line)`,
-                "--delay": (i % 4) * 25 + "ms",
-              } as React.CSSProperties
-            }
             className={i % 3 === 0 ? "pill" : undefined}
+            style={{ background: `var(--c-${tones[i % tones.length]}-line)` }}
+            initial={{ x: 0, y: 0, scale: 0.2, rotate: 0, opacity: 1 }}
+            animate={{ x: Math.cos(a) * r, y: Math.sin(a) * r * 0.8 + 26, scale: 1, rotate: (i * 47) % 360, opacity: [1, 1, 0] }}
+            transition={{ duration: 0.9, ease: [0.15, 0.7, 0.3, 1], delay: (i % 4) * 0.025, opacity: { duration: 0.9, times: [0, 0.7, 1] } }}
           />
         );
       })}
-      <b className="ring" />
+      <motion.b
+        className="ring"
+        initial={{ scale: 0.3, opacity: 1, borderWidth: 3 }}
+        animate={{ scale: 2.6, opacity: 0, borderWidth: 0.5 }}
+        transition={{ duration: 0.7, ease: ease.standard }}
+      />
     </div>
   );
 }
 
-function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
+/** How a bubble looks while it blooms in, sits still, or leaves. */
+function bubbleMotion(d: MindNodeData, lifted: boolean): { initial: TargetAndTransition; animate: TargetAndTransition } {
+  const initial = d.isRoot
+    ? { opacity: 0, scale: 0.6, rotate: -14, filter: "blur(0px)" }
+    : { opacity: 0, scale: 0.45, rotate: -6, filter: "blur(3px)" };
+  if (d.leaving === "folding")
+    return { initial, animate: { opacity: 0, scale: 0.35, rotate: 0, filter: "blur(2px)", transition: exit(dur.base) } };
+  if (d.leaving === "popping")
+    return {
+      initial,
+      animate: {
+        scale: [1, 1.12, 0.2],
+        rotate: [0, 2, -8],
+        opacity: [1, 1, 0],
+        filter: ["blur(0px)", "blur(0px)", "blur(4px)"],
+        transition: { duration: dur.base, times: [0, 0.3, 1], ease: ease.standard },
+      },
+    };
+  return { initial, animate: { opacity: 1, scale: lifted ? 1.03 : 1, rotate: 0, filter: "blur(0px)" } };
+}
+
+/** The open card's module, growing into place and shrinking away. */
+function ModuleSlot({ delay, children }: { delay: number; children: React.ReactNode }) {
+  return (
+    <motion.div
+      className="mod-slot"
+      initial={{ height: 0, opacity: 0, scale: 0.92, y: -6 }}
+      animate={{ height: "auto", opacity: 1, scale: 1, y: 0, transition: { ...spring.default, delay, opacity: fade(), height: { ...spring.default, delay } } }}
+      exit={{ height: 0, opacity: 0, scale: 0.92, x: -12, transition: { duration: dur.base, ease: ease.standard } }}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+function MindNodeImpl({ id, data, dragging }: NodeProps<MindFlowNode>) {
   const ui = useContext(UICtx);
   const selected = ui.selectedId === id;
   const editing = ui.editingId === id;
   const si = sizeInfo(data.isRoot ? undefined : data.size);
-  const stack = usePresence(data.expanded);
-  const mods = useListPresence(data.modules, (m) => m.id);
   const burst = useCelebrate(data);
+  // the first animation waits its turn in the bloom; later ones (lifting, dropping) start at once
+  const [entering, setEntering] = useState(true);
+  const lifted = ui.dropTargetId === id || dragging;
+  const look = bubbleMotion(data, lifted);
+  const transition: Transition = entering
+    ? { ...spring.gentle, delay: (data.enterDelay ?? 0) / 1000, opacity: { ...fade(), delay: (data.enterDelay ?? 0) / 1000 }, filter: { ...fade(dur.base), delay: (data.enterDelay ?? 0) / 1000 } }
+    : { ...spring.snappy, opacity: fade(), filter: fade() };
   const cls = [
     "mind-node",
     "size-" + si.key,
@@ -239,6 +284,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
     data.status && "status-" + data.status,
     data.archived && "status-archived",
     data.expanded && "expanded",
+    dragging && "dragging",
     ui.linkFrom === id && "link-from",
     ui.dropTargetId === id && "drop-target",
   ]
@@ -247,7 +293,7 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
 
   const style = data.isRoot
     ? data.color
-      ? ({ "--root": toneVars(data.color)["--v"] } as React.CSSProperties)
+      ? ({ "--root": toneVars(data.color)["--v"], "--on-root": "#fff" } as React.CSSProperties)
       : {}
     : ({ width: si.w, fontSize: si.font, ...toneVars(data.color) } as React.CSSProperties);
   const text = data.text
@@ -270,7 +316,16 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
     : <span className="placeholder">(empty)</span>;
 
   return (
-    <div className={cls} style={style} title={data.notes || undefined}>
+    <motion.div
+      className={cls}
+      style={style}
+      title={data.notes || undefined}
+      initial={reducedMotion() ? false : look.initial}
+      animate={look.animate}
+      transition={transition}
+      whileHover={data.isRoot || data.leaving || dragging ? undefined : { y: -1 }}
+      onAnimationComplete={() => entering && setEntering(false)}
+    >
       {SIDES.map(([k, pos]) => (
         <Handle key={"t" + k} type="target" position={pos} id={"t-" + k} className="hdl" />
       ))}
@@ -303,73 +358,104 @@ function MindNodeImpl({ id, data }: NodeProps<MindFlowNode>) {
             ui.toggleExpand(id);
           }}
         >
-          <span className="g">{data.expanded || data.modules.length ? "⌄" : "＋"}</span>
+          <motion.span className="g" animate={{ rotate: data.expanded ? 180 : 0 }} transition={spring.default}>
+            {data.expanded || data.modules.length ? "⌄" : "＋"}
+          </motion.span>
         </button>
       )}
       {data.isRoot &&
         (Object.entries(data.sideInfo) as [Side, { count: number; hidden: boolean }][]).map(([sd, info]) => (
-          <button
+          <motion.button
             key={sd + (info.hidden ? "-h" : "")}
             className={"nodrag toggle side-" + sd + (info.hidden ? " folded" : "")}
             title={info.hidden ? `Show the ${info.count} on this side` : "Hide this side"}
+            initial={info.hidden ? { scale: 0.4 } : false}
+            animate={{ scale: 1 }}
+            whileTap={{ scale: 0.9 }}
+            transition={spring.snappy}
             onClick={(e) => {
               e.stopPropagation();
               ui.toggleCollapse(id, sd);
             }}
           >
             {info.hidden ? `+${info.count}` : "−"}
-          </button>
+          </motion.button>
         ))}
       {data.hasKids && !(data.isRoot && Object.keys(data.sideInfo).length) && (
-        <button
+        <motion.button
+          key={data.collapsed ? "folded" : "open"}
           className={"nodrag toggle" + (data.collapsed ? " folded" : "")}
           title={data.collapsed ? "Expand (Space)" : "Collapse (Space)"}
+          initial={data.collapsed ? { scale: 0.4 } : false}
+          animate={{ scale: 1 }}
+          whileTap={{ scale: 0.9 }}
+          transition={spring.snappy}
           onClick={(e) => {
             e.stopPropagation();
             ui.toggleCollapse(id);
           }}
         >
           {data.collapsed ? `+${data.hiddenCount}` : "−"}
-        </button>
+        </motion.button>
       )}
       {!editing &&
         (data.isRoot ? (data.room.length ? data.room : (["r"] as Side[])) : [data.dir]).map((sd) => (
           <PlusHandle key={sd} id={id} side={sd} />
         ))}
       {burst}
-      {stack.mounted && (
-        <div
-          className={"module-stack nodrag nopan nowheel" + (stack.leaving ? " leaving" : "")}
-          style={{ minWidth: Math.max(si.w, 290) }}
-          onDoubleClick={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="stack-scroll">
-          {ui.thingOf(id) && (
-            <div className="card-cat">
-              <div className="card-cat-label">Category</div>
-              <CategoryPicker compact t={ui.thingOf(id)!} lib={ui.lib()} edit={ui.editThing(id)} />
-            </div>
-          )}
-          {mods.map(({ item: m, leaving }, i) => (
-            <div key={m.id} className={"mod-slot" + (leaving ? " leaving" : "")} inert={leaving || undefined}>
-              <div className="mod-inner">
-                <ModuleEditor
-                  m={m}
-                  pinned={data.pinned?.id === m.id}
-                  first={i === 0}
-                  last={i === mods.length - 1}
-                  edit={ui.editThing(id)}
-                />
-              </div>
-            </div>
+      <AnimatePresence>{data.expanded && <ModuleStack key="stack" id={id} data={data} minWidth={Math.max(si.w, 290)} />}</AnimatePresence>
+    </motion.div>
+  );
+}
+
+/** The open card beside a bubble: its category and its modules, all editable. */
+function ModuleStack({ id, data, minWidth }: { id: string; data: MindNodeData; minWidth: number }) {
+  const ui = useContext(UICtx);
+  const left = data.dir === "l";
+  const openedAt = useRef(performance.now());
+  // on opening, the items follow each other in; anything added later just grows in
+  const delayOf = (i: number) => (performance.now() - openedAt.current < 250 ? 0.06 + i * dur.stagger : 0);
+  const t = ui.thingOf(id);
+  return (
+    <motion.div
+      className="module-stack nodrag nopan nowheel"
+      style={{ minWidth, transformOrigin: left ? "100% 28px" : "0 28px" }}
+      initial={{ opacity: 0, x: left ? 16 : -16, scale: 0.9 }}
+      animate={{ opacity: 1, x: 0, scale: 1, transition: { ...spring.default, opacity: fade() } }}
+      exit={{ opacity: 0, x: left ? 10 : -10, scale: 0.94, transition: exit() }}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="stack-scroll">
+        {t && (
+          <motion.div className="card-cat" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring.default, delay: 0.03 }}>
+            <div className="card-cat-label">Category</div>
+            <CategoryPicker compact t={t} lib={ui.lib()} edit={ui.editThing(id)} />
+          </motion.div>
+        )}
+        <AnimatePresence initial>
+          {data.modules.map((m, i) => (
+            <ModuleSlot key={m.id} delay={delayOf(i)}>
+              <ModuleEditor
+                m={m}
+                pinned={data.pinned?.id === m.id}
+                first={i === 0}
+                last={i === data.modules.length - 1}
+                edit={ui.editThing(id)}
+              />
+            </ModuleSlot>
           ))}
-          {data.modules.length === 0 && <p className="stack-empty">No modules yet. Add progress, a status, notes…</p>}
+        </AnimatePresence>
+        {data.modules.length === 0 && (
+          <motion.p className="stack-empty" initial={{ opacity: 0 }} animate={{ opacity: 0.75 }} transition={fade()}>
+            No modules yet. Add progress, a status, notes…
+          </motion.p>
+        )}
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring.default, delay: delayOf(data.modules.length) }}>
           <AddModule short label="+ Add module" onAdd={(k) => ui.addModule(id, k)} />
-          </div>
-        </div>
-      )}
-    </div>
+        </motion.div>
+      </div>
+    </motion.div>
   );
 }
 
