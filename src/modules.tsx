@@ -8,8 +8,6 @@ import { Modal } from "@/components/Modal";
 import { cn } from "@/lib/utils";
 import { spring } from "./lib/motion";
 import {
-  applyTemplate,
-  blueprint,
   clampPct,
   COLORS,
   DEFAULT_TONE,
@@ -500,22 +498,6 @@ export function ThingEditor({
         </Button>
       </div>
       <CategoryPicker t={t} lib={lib} edit={edit} />
-      {tpl && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-auto self-start py-1.5 text-left whitespace-normal"
-          title="Future bubbles in this category start with the modules this one has now"
-          onClick={() =>
-            edit((tt, l) => {
-              const x = (l.templates ?? []).find((y) => y.id === tpl.id);
-              if (x) x.modules = (tt.modules ?? []).map(blueprint);
-            })
-          }
-        >
-          Save these modules as “{tpl.name}” defaults
-        </Button>
-      )}
 
       <div className="row-label">Size</div>
       <div className="seg">
@@ -558,8 +540,9 @@ export const starterModule = (t: Thing, k: ModuleKind): Module =>
   newModule(k, k === "note" && !(t.modules ?? []).some((x) => x.kind === "note") ? { title: "Where I left off" } : startsAtZero(k) ? { current: 0 } : {});
 
 /**
- * Give a bubble a category (a template) by name: an existing one, a new one
- * made from this bubble, or none at all.
+ * Give a bubble a category by name: an existing one, a new one, or none at
+ * all. A category is only a label (name + color): the bubble's modules are
+ * never touched.
  */
 export function setCategory(edit: EditThing, lib: Library, t: Thing, name?: string) {
   if (!name?.trim()) {
@@ -568,11 +551,11 @@ export function setCategory(edit: EditThing, lib: Library, t: Thing, name?: stri
   }
   const existing = templateByName(lib, name);
   if (existing) {
-    if (existing.id !== t.templateId) edit((tt, l) => applyTemplate(tt, existing, templateOf(l, tt)));
+    if (existing.id !== t.templateId) edit((tt) => void (tt.templateId = existing.id));
     return;
   }
   edit((tt, l) => {
-    const nt: Template = { id: uid(), name: name.trim(), color: tt.color, modules: (tt.modules ?? []).map(blueprint) };
+    const nt: Template = { id: uid(), name: name.trim(), ...(tt.color ? { color: tt.color } : {}) };
     l.templates = [...(l.templates ?? []), nt];
     tt.templateId = nt.id;
   });
@@ -673,7 +656,7 @@ export function CategoryPicker({ t, lib, edit, compact }: { t: Thing; lib: Libra
         />
       ) : (
         <>
-          <button className="cat-chip add" onClick={() => setAdding(true)} title="Make a new category from this bubble">
+          <button className="cat-chip add" onClick={() => setAdding(true)} title="Make a new category">
             + New
           </button>
           <button className="cat-chip add" onClick={() => setOpen(false)} title="Close the list">
@@ -736,7 +719,7 @@ export function TemplateManager({
       title="Categories"
       onClose={onClose}
       className="max-h-[90vh] max-w-[660px] grid-rows-[auto_minmax(0,1fr)_auto]"
-      hint="A category is a name, a color and the modules a new bubble starts with. Pick one in a bubble's open card (M) or its Details (D), or make a new one there. Any bubble can still take any module."
+      hint="A category is just a label: a name and a color. Giving a bubble a category never adds or removes modules. Pick one in a bubble's open card (M) or its Details (D), or make a new one there."
       actions={
         <>
           <Button
@@ -746,7 +729,7 @@ export function TemplateManager({
               const name = prompt("Name of the new category (e.g. Anime)");
               if (!name?.trim()) return;
               if (templateByName(lib, name)) return alert("That category already exists.");
-              mutate((l) => void (l.templates = [...(l.templates ?? []), { id: uid(), name: name.trim(), modules: [newModule("status")] }]));
+              mutate((l) => void (l.templates = [...(l.templates ?? []), { id: uid(), name: name.trim() }]));
             }}
           >
             + New category
@@ -780,26 +763,6 @@ export function TemplateManager({
                   </span>
                 </div>
                 <ColorPicker value={x.color} onPick={(c) => change(x.id, (t) => void (c ? (t.color = c) : delete t.color))} />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {x.modules.map((m) => (
-                    <span key={m.id} className="inline-flex items-center gap-0.5 rounded-md bg-secondary py-0.5 pr-1 pl-2.5 text-xs font-medium text-secondary-foreground">
-                      {kindLabel(m.kind)}
-                      {m.title || m.key ? `: ${m.title ?? m.key}` : ""}
-                      <button className="px-1 text-muted-foreground hover:text-foreground" title="Remove from category" onClick={() => change(x.id, (t) => void (t.modules = t.modules.filter((y) => y.id !== m.id)))}>
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                  <AddModule
-                    short
-                    label="+ module"
-                    onAdd={(k) => {
-                      const title = k === "field" || k === "status" || k === "rating" ? undefined : prompt(`Title for the ${kindLabel(k)} module (optional)`) ?? undefined;
-                      const key = k === "field" ? prompt("Name of the field (e.g. Author)") ?? undefined : undefined;
-                      change(x.id, (t) => t.modules.push(newModule(k, { ...(title ? { title } : {}), ...(key ? { key } : {}) })));
-                    }}
-                  />
-                </div>
                 <div className="flex justify-end gap-1.5">
                   {tpls.length > 1 && (
                     <select
@@ -826,7 +789,7 @@ export function TemplateManager({
                     size="sm"
                     className="text-destructive hover:text-destructive"
                     onClick={() => {
-                      if (confirm(`Delete the template “${x.name}”? Its ${n} bubble(s) keep their modules.`)) mutate((l) => deleteTemplate(l, x.id));
+                      if (confirm(`Delete the category “${x.name}”? Its ${n} bubble(s) just lose the label.`)) mutate((l) => deleteTemplate(l, x.id));
                     }}
                   >
                     Delete

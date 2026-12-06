@@ -41,8 +41,12 @@ export type Module = {
   rating?: number;
 };
 
-/** A user-made kind of thing ("Book", "Anime"…): a name, a color and the modules a new one starts with. */
-export type Template = { id: string; name: string; color?: string; modules: Module[] };
+/**
+ * A category ("Book", "Anime"…): just a label, a name and a color. It never
+ * adds or removes modules. `modules` is left over from when categories were
+ * templates; old libraries may still have it, nothing reads it.
+ */
+export type Template = { id: string; name: string; color?: string; modules?: Module[] };
 
 /** What a thing is: stored once, in the library. */
 export type Thing = {
@@ -222,19 +226,6 @@ export function pinnedModule(t: Thing): Module | undefined {
   return ms[0];
 }
 
-const norm = (s?: string) => (s ?? "").trim().toLowerCase();
-/** Two modules fill the same slot (so a template doesn't add a second "Author"). */
-const sameSlot = (a: Module, b: Module) =>
-  a.kind === b.kind && (a.kind === "status" || a.kind === "rating" || norm(a.title ?? a.key) === norm(b.title ?? b.key));
-
-/** A module's shape without its values: what a template stores. */
-export function blueprint(m: Module): Module {
-  const out: Module = { id: uid(), kind: m.kind };
-  for (const k of ["title", "key", "unit", "total", "label"] as const) if (m[k] !== undefined && m[k] !== "") (out as Record<string, unknown>)[k] = m[k];
-  if (m.kind === "checklist") out.items = (m.items ?? []).map((i) => ({ id: uid(), text: i.text }));
-  return out;
-}
-const fromBlueprint = (m: Module): Module => ({ ...blueprint(m), ...(startsAtZero(m.kind) ? { current: 0 } : {}) });
 /** Kinds whose number starts at 0 (shown as 0, not empty). */
 export const startsAtZero = (k: ModuleKind) => k === "progress" || k === "percent" || k === "counter";
 /** A percentage kept within 0–100. */
@@ -262,21 +253,6 @@ export function isEmptyModule(m: Module): boolean {
     case "image":
       return !m.file;
   }
-}
-
-/**
- * Give a thing this template, adding the template's modules it doesn't have
- * yet. When it switches from another template, that template's modules that
- * were never filled in (and the new one doesn't use) are dropped.
- */
-export function applyTemplate(t: Thing, tpl: Template, previous?: Template) {
-  t.templateId = tpl.id;
-  t.modules ??= [];
-  if (previous && previous.id !== tpl.id)
-    t.modules = t.modules.filter(
-      (m) => !(isEmptyModule(m) && previous.modules.some((b) => sameSlot(b, m)) && !tpl.modules.some((b) => sameSlot(b, m))),
-    );
-  for (const m of tpl.modules) if (!t.modules.some((x) => sameSlot(x, m))) t.modules.push(fromBlueprint(m));
 }
 
 /** Every thing using `fromId` moves to `intoId`; `fromId` disappears. */
