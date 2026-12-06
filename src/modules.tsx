@@ -146,10 +146,10 @@ export function ModuleMini({ m }: { m: Module }) {
 }
 
 /** The big number of a module; pops softly when it changes. */
-function BigNum({ value, children }: { value: string; children?: React.ReactNode }) {
+function BigNum({ value, children, still }: { value: string; children?: React.ReactNode; still?: boolean }) {
   return (
     <div className="big-num">
-      <motion.b key={value} initial={{ scale: 0.86, opacity: 0.4 }} animate={{ scale: 1, opacity: 1 }} transition={spring.snappy} style={{ transformOrigin: "left bottom" }}>
+      <motion.b key={still ? "still" : value} initial={{ scale: 0.86, opacity: 0.4 }} animate={{ scale: 1, opacity: 1 }} transition={spring.snappy} style={{ transformOrigin: "left bottom" }}>
         {value}
       </motion.b>
       {children ? <span>{children}</span> : null}
@@ -158,7 +158,36 @@ function BigNum({ value, children }: { value: string; children?: React.ReactNode
 }
 
 /** A 0–100 slider: moves freely while dragging, saves once on release (one ⌘Z step). */
-function PercentSlider({ value, onSet }: { value: number; onSet: (v: number) => void }) {
+/** The Percentage module's body: the big number follows the slider live while dragging. */
+function PercentBody({ m, set }: { m: Module; set: (patch: Partial<Module>) => void }) {
+  const p = clampPct(m.current);
+  const [live, setLive] = useState<number | null>(null);
+  const shown = live ?? p;
+  return (
+    <>
+      <SavedText className="me-title" value={m.title ?? ""} placeholder="Title (Course, Reading…)" onSave={(v) => set({ title: v })} />
+      <BigNum value={shown + "%"} still={live !== null}>
+        {shown >= 100 ? "done" : "of 100%"}
+      </BigNum>
+      <PercentSlider
+        value={p}
+        onLive={setLive}
+        onSet={(v) => {
+          setLive(null);
+          set({ current: v });
+        }}
+      />
+      <div className="me-row">
+        <button onClick={() => set({ current: clampPct(p - 5) })}>−5</button>
+        <SavedText className="num" type="number" value={String(p)} onSave={(v) => set({ current: clampPct(numOrUndef(v)) })} />
+        <span className="opacity-60">%</span>
+        <button onClick={() => set({ current: clampPct(p + 5) })}>+5</button>
+      </div>
+    </>
+  );
+}
+
+function PercentSlider({ value, onSet, onLive }: { value: number; onSet: (v: number) => void; onLive?: (v: number | null) => void }) {
   const [v, setV] = useState(value);
   const dragging = useRef(false);
   useEffect(() => {
@@ -167,6 +196,7 @@ function PercentSlider({ value, onSet }: { value: number; onSet: (v: number) => 
   const commit = () => {
     dragging.current = false;
     if (v !== value) onSet(v);
+    else onLive?.(null);
   };
   return (
     <input
@@ -181,7 +211,11 @@ function PercentSlider({ value, onSet }: { value: number; onSet: (v: number) => 
         e.stopPropagation();
         dragging.current = true;
       }}
-      onChange={(e) => setV(Number(e.target.value))}
+      onChange={(e) => {
+        const n = Number(e.target.value);
+        setV(n);
+        onLive?.(n);
+      }}
       onPointerUp={commit}
       onKeyUp={commit}
       onBlur={commit}
@@ -276,23 +310,9 @@ export function ModuleEditor({
         </>
       );
       break;
-    case "percent": {
-      const p = clampPct(m.current);
-      body = (
-        <>
-          <SavedText className="me-title" value={m.title ?? ""} placeholder="Title (Course, Reading…)" onSave={(v) => set({ title: v })} />
-          <BigNum value={p + "%"}>{p >= 100 ? "done" : "of 100%"}</BigNum>
-          <PercentSlider value={p} onSet={(v) => set({ current: v })} />
-          <div className="me-row">
-            <button onClick={() => set({ current: clampPct(p - 5) })}>−5</button>
-            <SavedText className="num" type="number" value={String(p)} onSave={(v) => set({ current: clampPct(numOrUndef(v)) })} />
-            <span className="opacity-60">%</span>
-            <button onClick={() => set({ current: clampPct(p + 5) })}>+5</button>
-          </div>
-        </>
-      );
+    case "percent":
+      body = <PercentBody m={m} set={set} />;
       break;
-    }
     case "counter":
       body = (
         <>
