@@ -20,11 +20,29 @@ await fs.mkdir(MAPS, { recursive: true });
 await fs.mkdir(TRASH, { recursive: true });
 await fs.mkdir(IMAGES, { recursive: true });
 
-/** Write a file so that a crash never leaves half of it behind. */
-async function writeAtomic(file, data) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, data);
-  await fs.rename(tmp, file);
+/**
+ * Write a file so that a crash never leaves half of it behind. Writes to the
+ * same file run one after another, each through its own temp file: two saves
+ * arriving together used to share one temp name, so the second rename found
+ * nothing and the save failed with a 500.
+ */
+const writing = new Map(); // file → promise of its last queued write
+let tmpSeq = 0;
+function writeAtomic(file, data) {
+  const run = async () => {
+    const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`;
+    try {
+      await fs.writeFile(tmp, data);
+      await fs.rename(tmp, file);
+    } catch (e) {
+      await fs.rm(tmp, { force: true });
+      throw e;
+    }
+  };
+  const next = (writing.get(file) ?? Promise.resolve()).catch(() => {}).then(run);
+  writing.set(file, next);
+  next.finally(() => writing.get(file) === next && writing.delete(file)).catch(() => {});
+  return next;
 }
 
 const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);

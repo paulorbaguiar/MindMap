@@ -36,7 +36,13 @@ export const placeOn = (mapId: string, thingId: string): Promise<{ ok: boolean; 
     body: JSON.stringify({ thingId }),
   }).then(json);
 
-export const saveLibrary = (lib: Library, keepalive = false) => put("/api/library", lib, keepalive);
+/** Library saves go out one at a time, in order, so the newest always lands last. */
+let libQueue: Promise<unknown> = Promise.resolve();
+export const saveLibrary = (lib: Library, keepalive = false) => {
+  const next = libQueue.catch(() => {}).then(() => put("/api/library", lib, keepalive));
+  libQueue = next;
+  return next;
+};
 
 /** Store a picture on this Mac (in the data folder). Returns its file name. */
 export const uploadImage = (file: Blob): Promise<{ file: string }> =>
