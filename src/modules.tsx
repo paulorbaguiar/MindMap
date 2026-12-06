@@ -176,7 +176,7 @@ function PercentSlider({ value, onSet }: { value: number; onSet: (v: number) => 
       max={100}
       step={1}
       value={v}
-      style={{ "--pct": v + "%" } as React.CSSProperties}
+      style={{ "--p": v / 100 } as React.CSSProperties}
       onPointerDown={(e) => {
         e.stopPropagation();
         dragging.current = true;
