@@ -384,7 +384,7 @@ export default function App() {
     <MotionConfig reducedMotion="user">
     <AnimatePresence>{splash.phase !== "gone" && <Splash key="splash" phase={splash.phase} onSkip={splash.skip} />}</AnimatePresence>
     <motion.div
-      className="app flex h-full bg-background"
+      className="app flex h-full bg-[var(--frame)]"
       initial={splash.phase === "show" ? { opacity: 0, scale: 0.94, filter: "blur(8px)" } : false}
       animate={
         splash.phase === "show"
@@ -527,7 +527,7 @@ export default function App() {
           ))}
         </div>
       </aside>
-      <main className="main relative flex min-w-0 flex-1 flex-col">
+      <main className="main relative my-2.5 mr-2.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-md">
         {error && <div className="bg-destructive/10 px-4 py-2.5 font-medium text-destructive">{error}</div>}
         {view === "map" && world && (
           <motion.div className="screen relative flex min-h-0 flex-1 flex-col" key={"map:" + world.map.id} initial={screenIn} animate={{ opacity: 1, y: 0 }} transition={spring.default}>
