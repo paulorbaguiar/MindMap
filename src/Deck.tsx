@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion, type TargetAndTransition, type Transition } from "motion/react";
 import { reducedMotion, spring } from "./lib/motion";
 import { cn } from "@/lib/utils";
+import { toneKey } from "./model";
 
 export type DeckCard = { id: string; label: string; tone?: string; node: React.ReactNode };
 
@@ -175,7 +176,7 @@ export function Deck({ cards, footer }: { cards: DeckCard[]; footer?: React.Reac
           >
             <motion.i
               className="block size-2.5"
-              style={{ background: c.tone ? `var(--c-${c.tone}-line)` : "var(--muted-foreground)" }}
+              style={{ background: c.tone ? `var(--c-${toneKey(c.tone)}-line)` : "var(--muted-foreground)" }}
               animate={{ scale: i === top ? 1.3 : 1, borderRadius: i === top ? 3 : 999 }}
               transition={spring.snappy}
             />

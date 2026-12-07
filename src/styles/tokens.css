@@ -62,25 +62,25 @@
   --on-root: var(--primary-foreground);
 
   /* bubble tones: card / text on it / accent / connecting line.
-     A bubble's color is one of these keys (blue, green, …); the same cards in both themes. */
-  --c-blue: #dfe5ff;   --c-blue-on: #0f1a4a;   --c-blue-v: #3d5bd9;   --c-blue-line: #8ea0ee;
-  --c-green: #d3f2de;  --c-green-on: #0b2816;  --c-green-v: #1f8a4c;  --c-green-line: #63bf87;
-  --c-yellow: #fbeab0; --c-yellow-on: #2a2000; --c-yellow-v: #8a6a00; --c-yellow-line: #d9b234;
-  --c-orange: #fde0cc; --c-orange-on: #331500; --c-orange-v: #c4591a; --c-orange-line: #ec9762;
-  --c-pink: #fbdde6;   --c-pink-on: #3e0021;   --c-pink-v: #b8306a;   --c-pink-line: #df7ba2;
-  --c-purple: #eedffb; --c-purple-on: #2c0a46; --c-purple-v: #7b45b5; --c-purple-line: #ac84d8;
-  --c-gray: #e8e8ea;   --c-gray-on: #1b1b1f;   --c-gray-v: #5d5e66;   --c-gray-line: #a2a3aa;
-  /* extra tones (same recipe in OKLCH: soft card, deep text, accent, line) */
-  --c-red: oklch(0.925 0.055 25); --c-red-on: oklch(0.24 0.08 25); --c-red-v: oklch(0.52 0.16 25); --c-red-line: oklch(0.72 0.13 25);
-  --c-coral: oklch(0.925 0.055 40); --c-coral-on: oklch(0.24 0.08 40); --c-coral-v: oklch(0.52 0.16 40); --c-coral-line: oklch(0.72 0.13 40);
-  --c-lime: oklch(0.925 0.055 125); --c-lime-on: oklch(0.24 0.08 125); --c-lime-v: oklch(0.52 0.16 125); --c-lime-line: oklch(0.72 0.13 125);
-  --c-teal: oklch(0.925 0.055 185); --c-teal-on: oklch(0.24 0.08 185); --c-teal-v: oklch(0.52 0.16 185); --c-teal-line: oklch(0.72 0.13 185);
-  --c-cyan: oklch(0.925 0.055 210); --c-cyan-on: oklch(0.24 0.08 210); --c-cyan-v: oklch(0.52 0.16 210); --c-cyan-line: oklch(0.72 0.13 210);
-  --c-sky: oklch(0.925 0.055 235); --c-sky-on: oklch(0.24 0.08 235); --c-sky-v: oklch(0.52 0.16 235); --c-sky-line: oklch(0.72 0.13 235);
-  --c-indigo: oklch(0.925 0.055 275); --c-indigo-on: oklch(0.24 0.08 275); --c-indigo-v: oklch(0.52 0.16 275); --c-indigo-line: oklch(0.72 0.13 275);
-  --c-fuchsia: oklch(0.925 0.055 330); --c-fuchsia-on: oklch(0.24 0.08 330); --c-fuchsia-v: oklch(0.52 0.16 330); --c-fuchsia-line: oklch(0.72 0.13 330);
-  --c-brown: oklch(0.925 0.025 60); --c-brown-on: oklch(0.24 0.036 60); --c-brown-v: oklch(0.52 0.072 60); --c-brown-line: oklch(0.72 0.059 60);
-  --c-slate: oklch(0.925 0.017 250); --c-slate-on: oklch(0.24 0.024 250); --c-slate-v: oklch(0.52 0.048 250); --c-slate-line: oklch(0.72 0.039 250);
+     A bubble's color is one of these keys; the same cards in both themes, only
+     the lines change in dark. Curated set of 10 (COLOR_KEYS in model.ts; older
+     keys map to the closest one). One OKLCH recipe per hue, checked against how
+     the bubble really paints (glass gradient over the canvas) in both themes:
+       name text (-on) on the card ........... WCAG >= 4.5, APCA Lc >= 60
+       category label (-v) on the card ....... WCAG >= 4.5 (Lc >= 60 mid-card)
+       white on the accent (chips, main) ..... WCAG >= 4.5, APCA Lc >= 60
+       line on the canvas .................... WCAG >= 3, APCA Lc >= 30
+     Retune with care: keep -v near L 0.40-0.43 and light -line near L 0.60-0.64. */
+  --c-red: oklch(0.93 0.06 20); --c-red-on: oklch(0.25 0.07 20); --c-red-v: oklch(0.43 0.14 20); --c-red-line: oklch(0.64 0.15 20);
+  --c-orange: oklch(0.93 0.06 58); --c-orange-on: oklch(0.25 0.07 58); --c-orange-v: oklch(0.43 0.14 58); --c-orange-line: oklch(0.64 0.15 58);
+  --c-yellow: oklch(0.935 0.075 88); --c-yellow-on: oklch(0.25 0.07 88); --c-yellow-v: oklch(0.43 0.14 88); --c-yellow-line: oklch(0.6 0.15 88);
+  --c-green: oklch(0.93 0.06 150); --c-green-on: oklch(0.25 0.07 150); --c-green-v: oklch(0.4 0.14 150); --c-green-line: oklch(0.6 0.15 150);
+  --c-teal: oklch(0.93 0.06 188); --c-teal-on: oklch(0.25 0.07 188); --c-teal-v: oklch(0.4 0.14 188); --c-teal-line: oklch(0.6 0.15 188);
+  --c-sky: oklch(0.93 0.06 232); --c-sky-on: oklch(0.25 0.07 232); --c-sky-v: oklch(0.4 0.14 232); --c-sky-line: oklch(0.6 0.15 232);
+  --c-blue: oklch(0.93 0.06 268); --c-blue-on: oklch(0.25 0.07 268); --c-blue-v: oklch(0.43 0.14 268); --c-blue-line: oklch(0.64 0.15 268);
+  --c-purple: oklch(0.93 0.06 305); --c-purple-on: oklch(0.25 0.07 305); --c-purple-v: oklch(0.43 0.14 305); --c-purple-line: oklch(0.64 0.15 305);
+  --c-pink: oklch(0.93 0.06 350); --c-pink-on: oklch(0.25 0.07 350); --c-pink-v: oklch(0.43 0.14 350); --c-pink-line: oklch(0.64 0.15 350);
+  --c-gray: oklch(0.93 0.007 270); --c-gray-on: oklch(0.25 0.008 270); --c-gray-v: oklch(0.43 0.017 270); --c-gray-line: oklch(0.64 0.018 270);
 
   /* bubble glass: every bubble is its own color as soft tinted glass.
      lift = white mixed into the top-left, deep = accent mixed into the bottom-right,
@@ -138,10 +138,16 @@
   --dot: oklch(0.3 0 0);
   --scrim: oklch(0 0 0 / 0.55);
 
-  --c-blue-line: #9fb4ff; --c-green-line: #7ee0a3; --c-yellow-line: #f2c94c; --c-orange-line: #ffb68a;
-  --c-pink-line: #ff9cc0; --c-purple-line: #d3a8ff; --c-gray-line: #a5a6b2;
-  --c-red-line: oklch(0.82 0.12 25); --c-coral-line: oklch(0.82 0.12 40); --c-lime-line: oklch(0.82 0.12 125); --c-teal-line: oklch(0.82 0.12 185); --c-cyan-line: oklch(0.82 0.12 210);
-  --c-sky-line: oklch(0.82 0.12 235); --c-indigo-line: oklch(0.82 0.12 275); --c-fuchsia-line: oklch(0.82 0.12 330); --c-brown-line: oklch(0.82 0.054 60); --c-slate-line: oklch(0.82 0.036 250);
+  --c-red-line: oklch(0.8 0.12 20);
+  --c-orange-line: oklch(0.8 0.12 58);
+  --c-yellow-line: oklch(0.8 0.12 88);
+  --c-green-line: oklch(0.8 0.12 150);
+  --c-teal-line: oklch(0.8 0.12 188);
+  --c-sky-line: oklch(0.8 0.12 232);
+  --c-blue-line: oklch(0.8 0.12 268);
+  --c-purple-line: oklch(0.8 0.12 305);
+  --c-pink-line: oklch(0.8 0.12 350);
+  --c-gray-line: oklch(0.8 0.014 270);
 
   --glass-lift: 30%;
   --glass-deep: 12%;

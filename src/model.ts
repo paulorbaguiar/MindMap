@@ -124,18 +124,29 @@ export type World = { map: MapDoc; lib: Library };
  * Bubble tones (keys are stored in the data). The real colors live in
  * styles/tokens.css as --c-<key> (card), --c-<key>-on (text), --c-<key>-v (accent)
  * and --c-<key>-line (connecting line), per light/dark theme.
+ *
+ * A curated set of 10, contrast-checked in both themes (WCAG AA + APCA, see
+ * tokens.css). Keys from the older, bigger palette still load: LEGACY_TONES
+ * paints them as the closest curated tone, without touching the stored data.
  */
 export const COLOR_KEYS = [
-  "blue", "sky", "cyan", "teal", "green", "lime", "yellow", "orange", "coral", "red",
-  "pink", "fuchsia", "purple", "indigo", "brown", "slate", "gray",
+  "red", "orange", "yellow", "green", "teal", "sky", "blue", "purple", "pink", "gray",
 ] as const;
+export const LEGACY_TONES: Record<string, (typeof COLOR_KEYS)[number]> = {
+  coral: "orange", lime: "green", cyan: "sky", indigo: "blue", fuchsia: "pink", brown: "orange", slate: "gray",
+};
 export const DEFAULT_TONE = "blue";
 export const COLORS: Record<string, { bg: string; border: string }> = Object.fromEntries(
   COLOR_KEYS.map((k) => [k, { bg: `var(--c-${k})`, border: `var(--c-${k}-v)` }]),
 );
+/** The curated tone a stored key paints as (old keys map to their closest tone). */
+export const toneKey = (key?: string): string => {
+  if (key && COLORS[key]) return key;
+  return (key && LEGACY_TONES[key]) || DEFAULT_TONE;
+};
 /** CSS variables that paint a bubble (or anything else) in one tone. */
 export const toneVars = (key?: string): Record<string, string> => {
-  const k = key && COLORS[key] ? key : DEFAULT_TONE;
+  const k = toneKey(key);
   return { "--bg": `var(--c-${k})`, "--on": `var(--c-${k}-on)`, "--v": `var(--c-${k}-v)`, "--line": `var(--c-${k}-line)` };
 };
 

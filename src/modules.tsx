@@ -20,6 +20,7 @@ import {
   pinnedModule,
   SIZES,
   startsAtZero,
+  toneKey,
   toneVars,
   STATUSES,
   statusLabel,
@@ -710,7 +711,7 @@ export function ColorPicker({
         onClick={() => onPick(undefined)}
       />
       {Object.entries(COLORS).map(([k, c]) => (
-        <button key={k} className={"sw" + (value === k ? " on" : "")} style={{ background: bg(k), borderColor: c.border }} title={k} onClick={() => onPick(k)} />
+        <button key={k} className={"sw" + (value && toneKey(value) === k ? " on" : "")} style={{ background: bg(k), borderColor: c.border }} title={k} onClick={() => onPick(k)} />
       ))}
     </div>
   );
